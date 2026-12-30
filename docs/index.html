@@ -177,7 +177,7 @@ progress{width:100%;height:12px;accent-color:var(--wood)}
   </section>
   <section id="trends" hidden></section>
 </main>
-<footer>Version 1.3.0 · Made by rgablr</footer>
+<footer>Version 1.4.0 · Made by rgablr</footer>
 <script type="text/plain" id="engine-js">/*!
  * Stockfish.js 19 (c) 2026, Chess.com, LLC
  * https://github.com/nmrugg/stockfish.js
@@ -4317,7 +4317,7 @@ function drawBoard() {
 function slide(m, back) {
   const ms = runner ? Math.min(MOVE_MS, runner.step * .85) : tour && speed === 'fast' ? 180 : MOVE_MS;
   const still = dragged || matchMedia('(prefers-reduced-motion:reduce)').matches;
-  knock(!!m.captured && !back, still ? 0 : ms * .8);
+  knock(back ? 'move' : /[+#]$/.test(m.san) ? 'check' : m.captured ? 'capture' : 'move', still ? 0 : ms * .8);
   if (still) return;
   const at = sq => document.querySelector(`[data-sq=${sq}]`), k = flip ? -1 : 1;
   const run = (from, to) => {
@@ -4340,7 +4340,7 @@ function slide(m, back) {
 /* ---------- Sound: a wooden knock made on the spot, so there is no audio file ---------- */
 let audio = null, knockTimer = 0, soundOn = store.get('sound', true);
 /* Wood rings at a few unrelated pitches that die almost at once, the higher ones first, after a soft tap. */
-function synthKnock(ctx, t, capture) {
+function synthKnock(ctx, t, kind) {
   const hit = (at, pitch, loud) => {
     pitch *= .96 + Math.random() * .08; // no two knocks are quite the same
     for (const [ratio, level, decay] of [[1, .6, .05], [2.3, .36, .028], [3.9, .16, .015], [5.8, .07, .008]]) {
@@ -4354,16 +4354,26 @@ function synthKnock(ctx, t, capture) {
     src.buffer = buf; lp.type = 'lowpass'; lp.frequency.value = 4200; g.gain.value = loud * .5;
     src.connect(lp).connect(g).connect(ctx.destination); src.start(at);
   };
+  if (kind === 'check') { /* a knock with a brighter, slightly longer rising ring: something needs your attention */
+    hit(t, 620, .7);
+    for (const [at, pitch, loud] of [[.045, 1180, .26], [.115, 1570, .3]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = pitch;
+      g.gain.setValueAtTime(0, t + at); g.gain.linearRampToValueAtTime(loud, t + at + .003); g.gain.exponentialRampToValueAtTime(.0005, t + at + .13);
+      o.connect(g).connect(ctx.destination); o.start(t + at); o.stop(t + at + .14);
+    }
+    return;
+  }
+  const capture = kind === 'capture';
   if (capture) hit(t, 760, .6);
   hit(t + (capture ? .035 : 0), capture ? 560 : 500, .85);
 }
-function knock(capture, delay) {
+function knock(kind, delay) {
   if (!soundOn) return;
   clearTimeout(knockTimer);
-  knockTimer = setTimeout(() => { try { audio ||= new AudioContext(); audio.resume(); synthKnock(audio, audio.currentTime + .005, capture); } catch {} }, delay);
+  knockTimer = setTimeout(() => { try { audio ||= new AudioContext(); audio.resume(); synthKnock(audio, audio.currentTime + .005, kind); } catch {} }, delay);
 }
 function drawSound() { $('btn-sound').textContent = soundOn ? 'Sound on' : 'Sound off'; $('btn-sound').setAttribute('aria-pressed', soundOn); }
-$('btn-sound').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); drawSound(); knock(false, 0); };
+$('btn-sound').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); drawSound(); knock('move', 0); };
 drawSound();
 
 function drawArrows() {
@@ -4819,10 +4829,11 @@ async function restore(file) {
 
 /* ---------- Chess.com (public games only; the single feature that goes online) ---------- */
 let cc = null;
-async function ccGet(url) {
+const ccGet = async url => (await ccFetch(url)).json();
+async function ccFetch(url) {
   let r; try { r = await fetch(url, { cache: 'no-cache' }); } catch { throw new Error(navigator.onLine ? 'blocked' : 'offline'); }
   if (r.status === 404) throw new Error('nouser'); if (r.status === 429) throw new Error('busy'); if (!r.ok) throw new Error('blocked');
-  return r.json();
+  return r;
 }
 function ccFail(e, user) {
   const s = $('ccstatus');
@@ -4858,6 +4869,7 @@ $('btn-user').onclick = toWelcome;
 function pickUser(name) {
   user = name; setRadio('me', '');
   if (name) { store.set('users', [name, ...known().filter(n => !sameName(n, name))].slice(0, 8)); store.set('user', name); }
+  copies.clear();
   $('btn-user').textContent = name ? `${name} (switch)` : 'Choose username';
   $('cclist').innerHTML = ''; $('ccbatch').hidden = true; $('watchrow').hidden = !name; $('watchtxt').textContent = '';
   $('ccget').textContent = name ? 'Refresh' : 'Choose a username';
@@ -4874,13 +4886,17 @@ async function getGames() {
     if (cc !== mine) return; cc.months = months;
     if (!months.length) { $('ccstatus').textContent = 'This player has no finished games yet.'; return watchSoon(); }
     await ccMonth(); if (cc !== mine) return;
-    if (!seenFor(name)) { markSeen(name, c960(cc.latest).at(-1)); watchSoon(); } else checkNew();
+    considerNew(name, cc.latest.map(fromJson)); if (cc === mine && view !== 'busy') checkNew(true); else watchSoon();
   } catch (x) { if (cc === mine) { ccFail(x, name); watchSoon(); } }
 }
 async function ccMonth() {
   const c = cc, url = c.months.at(-1); if (!url?.startsWith('https://api.chess.com/')) throw new Error('blocked');
   const got = (await ccGet(url)).games || []; if (cc !== c) return; c.months.pop(); c.latest ||= got;
   c.games.push(...got.filter(g => g.pgn && (!g.rules || g.rules === 'chess')).reverse());
+  drawGames();
+}
+function drawGames() {
+  const c = cc;
   $('ccstatus').textContent = `${c.games.length} games loaded. Pick one to analyze it.`;
   $('cclist').innerHTML = c.games.map((g, i) => {
     const H = readGames(g.pgn.split('\n\n')[0] + '\n\n1. e4')[0].headers, b = H.Black?.toLowerCase() === c.user.toLowerCase();
@@ -4896,29 +4912,63 @@ $('cclist').onclick = e => {
 };
 
 /* ---------- New games open by themselves ---------- */
+/* Chess.com hands out saved copies of a player's month, and its two versions (the game list and the PGN download)
+   are renewed at different moments. So: one request a minute, alternating between them, and an unchanged copy is
+   not read again. Asking more often would only return the same copies. */
 const WATCH_MS = 60000;
-let watchTimer = 0, checking = false, lastCheck = 0, watchMonths = null, waiting = null;
+let watchTimer = 0, checking = false, lastCheck = 0, waiting = null, turn = 0, pgnFails = 0;
+const copies = new Map(); // address -> Last-Modified of the copy already read
 const c960 = list => list.filter(g => g.pgn && (!g.rules || g.rules === 'chess'));
-const ccKey = g => g.url || g.pgn;
-const seenFor = user => { const s = store.get('seen', null); return s?.user === user.toLowerCase() ? s : null; };
-const markSeen = (user, g) => store.set('seen', { user: user.toLowerCase(), key: g ? ccKey(g) : '', end: g?.end_time || 0 });
+const gameNo = link => /(\d+)\/?$/.exec(link || '')?.[1] || '';
+const pgnTag = (pgn, k) => new RegExp(`\\[${k} "([^"]*)"\\]`).exec(pgn || '')?.[1] || '';
+const startOf = pgn => playedAt({ headers: { UTCDate: pgnTag(pgn, 'UTCDate'), UTCTime: pgnTag(pgn, 'UTCTime') }, id: 0 });
+const fromJson = g => ({ key: gameNo(g.url || pgnTag(g.pgn, 'Link')), time: g.end_time ? g.end_time * 1000 : startOf(g.pgn), ok: c960([g]).length > 0, game: g });
+const fromPgn = pgn => ({ key: gameNo(pgnTag(pgn, 'Link')), time: startOf(pgn), ok: !pgnTag(pgn, 'Variant'), game: { url: pgnTag(pgn, 'Link'), pgn } });
+/* What has been seen: everything up to `since`, plus the numbered games after it. */
+function seenFor(name) {
+  const s = store.get('seen', null); if (s?.user !== name.toLowerCase()) return null;
+  return s.after ? s : { user: s.user, since: (s.end || 0) * 1000, after: [[gameNo(s.key), (s.end || 0) * 1000]] }; // saved by an earlier version
+}
+function considerNew(name, list) {
+  list = list.filter(g => g.key);
+  const s = seenFor(name);
+  if (!s) return store.set('seen', { user: name.toLowerCase(), since: Math.max(0, ...list.map(g => g.time)), after: list.map(g => [g.key, g.time]).sort((a, b) => b[1] - a[1]).slice(0, 200) });
+  const known = new Set(s.after.map(x => x[0])), fresh = list.filter(g => g.time > s.since && !known.has(g.key)).sort((a, b) => a.time - b.time);
+  if (!fresh.length) return;
+  let after = [...s.after, ...fresh.map(g => [g.key, g.time])].sort((a, b) => a[1] - b[1]), since = s.since;
+  if (after.length > 200) { since = after.at(-101)[1]; after = after.slice(-100); }
+  store.set('seen', { user: s.user, since, after });
+  const good = fresh.filter(g => g.ok).map(g => g.game); if (!good.length) return;
+  if (cc?.user === name && cc.games.length) { const have = new Set(cc.games.map(g => gameNo(g.url || pgnTag(g.pgn, 'Link')))); for (const g of good) if (!have.has(gameNo(g.url))) cc.games.unshift(g); drawGames(); }
+  arrived(good.at(-1));
+}
 const watching = () => store.get('watch', true) && !!user;
 function watchSoon(ms = WATCH_MS) { clearTimeout(watchTimer); if (watching()) watchTimer = setTimeout(checkNew, ms); }
-async function checkNew() {
+function watchList(name) {
+  const now = new Date(), url = back => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1)); return `https://api.chess.com/pub/player/${encodeURIComponent(name.toLowerCase())}/games/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
+  const list = [url(0)]; if (pgnFails < 2) list.push(url(0) + '/pgn');
+  if (now.getUTCDate() === 1) list.push(url(1)); // a game can still land in the month that just ended
+  return list;
+}
+/* `all`: ask every version once, for when somebody is waiting; otherwise just the next one in turn. */
+async function checkNew(all) {
   if (!watching() || checking) return;
   checking = true; lastCheck = Date.now(); clearTimeout(watchTimer);
-  const name = user, time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); let wait = WATCH_MS;
+  const name = user, time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), list = watchList(name); let wait = WATCH_MS;
   try {
-    /* The list of months is only needed again when a new month may have begun. */
-    if (watchMonths?.user !== name || Date.now() - watchMonths.at > 600000) watchMonths = { user: name, at: Date.now(), url: (await ccGet(ccArchives(name))).archives?.at(-1) };
-    const url = watchMonths.url, last = url?.startsWith('https://api.chess.com/') ? c960((await ccGet(url)).games || []).at(-1) : null;
-    if (user !== name || !watching()) return;
-    const seen = seenFor(name);
-    if (!seen) markSeen(name, last);
-    else if (last && ccKey(last) !== seen.key && (last.end_time || Infinity) > seen.end) { markSeen(name, last); arrived(last); }
+    for (const url of all === true ? list : [list[turn++ % list.length]]) {
+      const isPgn = url.endsWith('/pgn'); let r;
+      try { r = await ccFetch(url); } catch (e) { if (e.message === 'nouser') continue; /* no games this month yet */ if (isPgn && e.message === 'blocked') { pgnFails++; continue; } throw e; }
+      if (isPgn) pgnFails = 0;
+      const stamp = r.headers.get('last-modified'); if (stamp && copies.get(url) === stamp) continue;
+      const found = isPgn ? (await r.text()).split(/\n\s*\n(?=\[Event )/).filter(x => x.includes('[Link ')).map(fromPgn) : ((await r.json()).games || []).map(fromJson);
+      if (user !== name || !watching()) return;
+      if (stamp) copies.set(url, stamp);
+      considerNew(name, found);
+    }
     $('watchtxt').textContent = `Works while this page is open. Last checked ${time}.`;
   } catch (e) {
-    wait = e.message === 'busy' ? 300000 : 120000; watchMonths = null;
+    wait = e.message === 'busy' ? 300000 : 120000;
     $('watchtxt').textContent = e.message === 'offline' ? 'Offline right now. It will try again by itself.' : `Chess.com did not answer at ${time}. It will try again by itself.`;
   } finally { checking = false; watchSoon(wait); }
 }
@@ -4939,8 +4989,8 @@ function openWaiting() {
 }
 $('news-go').onclick = () => { if (view === 'busy') { $('newstxt').textContent = 'It can start as soon as the current analysis is done.'; return; } openWaiting(); };
 $('news-no').onclick = () => { waiting = null; $('news').hidden = true; };
-$('ccwatch').onchange = e => { store.set('watch', e.target.checked); $('watchtxt').textContent = ''; if (e.target.checked) checkNew(); else clearTimeout(watchTimer); };
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; document.title = 'Chess Analyzer'; if (Date.now() - lastCheck > 20000) checkNew(); });
+$('ccwatch').onchange = e => { store.set('watch', e.target.checked); $('watchtxt').textContent = ''; if (e.target.checked) checkNew(true); else clearTimeout(watchTimer); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; document.title = 'Chess Analyzer'; if (Date.now() - lastCheck > 20000) checkNew(true); });
 
 /* ---------- Many games at once ---------- */
 let batch = null;
