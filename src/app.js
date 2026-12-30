@@ -194,10 +194,10 @@ function synthKnock(ctx, t, kind) {
     src.buffer = buf; lp.type = 'lowpass'; lp.frequency.value = 4200; g.gain.value = loud * .5;
     src.connect(lp).connect(g).connect(ctx.destination); src.start(at);
   };
-  if (kind === 'check') { hit(t, 640, .75); hit(t + .075, 930, .9); return; } // two crisp taps, the second higher: wood, no ringing
-  const capture = kind === 'capture';
-  if (capture) hit(t, 760, .6);
-  hit(t + (capture ? .035 : 0), capture ? 560 : 500, .85);
+  /* One family of taps: a move is one, a capture is a tight high-low clack, a check is two spaced taps going up. */
+  if (kind === 'check') { hit(t, 640, .75); hit(t + .075, 930, .9); }
+  else if (kind === 'capture') { hit(t, 930, .8); hit(t + .028, 640, .85); }
+  else hit(t, 640, .85);
 }
 function knock(kind, delay) {
   if (!soundOn) return;
