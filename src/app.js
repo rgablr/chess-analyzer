@@ -194,15 +194,7 @@ function synthKnock(ctx, t, kind) {
     src.buffer = buf; lp.type = 'lowpass'; lp.frequency.value = 4200; g.gain.value = loud * .5;
     src.connect(lp).connect(g).connect(ctx.destination); src.start(at);
   };
-  if (kind === 'check') { /* a knock with a brighter, slightly longer rising ring: something needs your attention */
-    hit(t, 620, .7);
-    for (const [at, pitch, loud] of [[.045, 1180, .26], [.115, 1570, .3]]) {
-      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = pitch;
-      g.gain.setValueAtTime(0, t + at); g.gain.linearRampToValueAtTime(loud, t + at + .003); g.gain.exponentialRampToValueAtTime(.0005, t + at + .13);
-      o.connect(g).connect(ctx.destination); o.start(t + at); o.stop(t + at + .14);
-    }
-    return;
-  }
+  if (kind === 'check') { hit(t, 640, .75); hit(t + .075, 930, .9); return; } // two crisp taps, the second higher: wood, no ringing
   const capture = kind === 'capture';
   if (capture) hit(t, 760, .6);
   hit(t + (capture ? .035 : 0), capture ? 560 : 500, .85);
