@@ -65,7 +65,8 @@ fieldset{border:0;padding:0;margin:0}legend{padding:0;font-size:14px;color:var(-
 /* On a computer the whole start screen fits the window; only the lists scroll. */
 @media(min-width:1240px) and (min-height:780px){body.home{height:100vh}body.home main{flex:1;min-height:0;grid-template-columns:minmax(0,min(36vw,calc(100vh - 210px))) minmax(0,860px);grid-template-rows:minmax(0,1fr);padding-bottom:0}body.home #right{height:100%}
 #home:not([hidden]){max-width:none;height:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:0 32px}#home h2,#home h3{font-size:22px;line-height:1.2;margin:0 0 10px}#home textarea{height:84px}#home #status{font-size:14px;margin-bottom:6px}#home .row{margin:8px 0;gap:8px}#home .row button{padding-inline:9px;font-size:15px;white-space:nowrap}#home .seg span{min-height:38px}#home .block{border:0;margin:0;padding:0;display:flex;flex-direction:column;min-height:0}#home .list{flex:0 1 auto;max-height:none;align-content:start}
-#ccblock{grid-column:1;grid-row:1/3}#pastebox{grid-column:2;grid-row:1}#home #savedblock{grid-column:2;grid-row:2;border-top:1px solid var(--line);padding-top:12px}#home #backuptxt{margin:0}}
+#ccblock{grid-column:1;grid-row:1/3}#pastebox{grid-column:2;grid-row:1}#home #savedblock{grid-column:2;grid-row:2;border-top:1px solid var(--line);padding-top:12px}#home #backuptxt{margin:0}#home.filling #savedblock{display:none}}
+#details{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:6px;margin:8px 0}#details input,#details select{padding:5px 9px;min-height:38px;font-size:16px}#d-note{grid-column:1/-1;margin:0}
 /* trends */
 body.trends main{display:block}body.trends #left,body.trends #right{display:none}#trends{max-width:1100px;margin:auto}#trends>section{margin-bottom:34px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 30px}.duo{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:34px 48px}
@@ -145,6 +146,12 @@ progress{width:100%;height:12px;accent-color:var(--wood)}
       <h2>Paste a game</h2>
       <textarea id="pgn" spellcheck="false" aria-label="Game in chess notation" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 …"></textarea>
       <p id="status" role="status">Any standard notation works, with or without move numbers and comments. You can also drop a .pgn file anywhere.</p>
+      <div id="details" hidden>
+        <input id="d-white" aria-label="White player" placeholder="White player"><input id="d-welo" aria-label="White rating" placeholder="Rating" inputmode="numeric">
+        <input id="d-black" aria-label="Black player" placeholder="Black player"><input id="d-belo" aria-label="Black rating" placeholder="Rating" inputmode="numeric">
+        <input id="d-date" type="date" aria-label="Date played"><select id="d-result" aria-label="Result"><option value="*">No result</option><option value="1-0">White won</option><option value="0-1">Black won</option><option value="1/2-1/2">Draw</option></select>
+        <p id="d-note" class="note"></p>
+      </div>
       <label id="pickwrap" hidden>Which game? <select id="pick"></select></label>
       <div class="row">
         <fieldset><legend>You played</legend><div class="seg" id="seg-me">
@@ -177,7 +184,7 @@ progress{width:100%;height:12px;accent-color:var(--wood)}
   </section>
   <section id="trends" hidden></section>
 </main>
-<footer>Version 1.4.1 · Made by rgablr</footer>
+<footer>Version 1.5.0 · Made by rgablr</footer>
 <script type="text/plain" id="engine-js">/*!
  * Stockfish.js 19 (c) 2026, Chess.com, LLC
  * https://github.com/nmrugg/stockfish.js
@@ -4143,6 +4150,24 @@ function trends(records) {
   };
 }
 
+/* ---------- Pasted games and Chess.com's own copy ---------- */
+const linkNo = H => /(\d+)\/?$/.exec(H?.Link || '')?.[1] || '';
+/* Is `rec`, a saved game that was pasted in, the same game as Chess.com's `off` ({headers, lans})?
+   'same' = every move matches, 'part' = the pasted one stops early, '' = a different game. */
+function samePasted(rec, off) {
+  if (rec.src === 'chess.com' || (!rec.src && linkNo(rec.headers))) return '';
+  const nm = H => [H?.White, H?.Black].map(x => (x || '').trim().toLowerCase()), [a, b] = nm(rec.headers), [c, d] = nm(off.headers);
+  if (!a || !b || a !== c || b !== d) return '';
+  const n = linkNo(rec.headers); if (n && linkNo(off.headers) && n !== linkNo(off.headers)) return '';
+  const day = H => H?.UTCDate || H?.Date, dated = x => /^\d{4}\.\d\d\.\d\d$/.test(x || '');
+  /* a day and a half of slack, because a pasted date may be local time */
+  if (dated(day(rec.headers)) && dated(day(off.headers)) && Math.abs(playedAt({ headers: rec.headers }) - playedAt({ headers: off.headers })) > 36 * 3600000) return '';
+  if (rec.lans.length > off.lans.length || !rec.lans.every((l, i) => l === off.lans[i])) return '';
+  return rec.lans.length === off.lans.length ? 'same' : rec.lans.length >= 8 ? 'part' : '';
+}
+/* Chess.com's details replace the pasted ones. The moves are identical, so the analysis stays valid. */
+const overwrite = (rec, off) => ({ ...rec, headers: { ...off.headers }, result: off.result, cut: false, src: 'chess.com' });
+
 /* ---------- Export ---------- */
 function annotatedPgn(game) {
   const h = { ...game.headers, Annotator: 'Chess Analyzer (Stockfish 19 lite)' };
@@ -4708,7 +4733,7 @@ function readInput() {
 }
 const gameTitle = H => (H?.White && H.White !== '?' ? `${H.White} vs ${H.Black || '?'}` : '');
 function choose(i) {
-  parsed = games[i] ? playGame(games[i]) : null;
+  parsed = games[i] ? playGame(games[i]) : null; if (parsed) parsed.src = 'pgn';
   const s = $('status'), n = parsed?.moves.length || 0;
   s.className = parsed?.error || ($('pgn').value.trim() && !n) ? 'bad' : '';
   if (!$('pgn').value.trim()) s.textContent = HELP;
@@ -4717,8 +4742,29 @@ function choose(i) {
   else { const f = Math.ceil(n / 2), op = openingName(parsed.moves, BOOK); s.textContent = `Read ${f} move${f > 1 ? 's' : ''}${op ? ': ' + op.slice(4) : ''}.`; }
   $('go').disabled = !n; $('go').textContent = parsed?.error && n ? 'Analyze up to the error' : 'Analyze game';
   if (n) { const me = whoAmI(parsed.headers); if (me) setRadio('me', me); }
-  flip = radio('me') === 'b'; drawBoard();
+  fillDetails(); flip = radio('me') === 'b'; drawBoard();
 }
+/* Who played, ratings, date and result: filled in from the PGN, and editable when it lacks them. */
+const D = { 'd-white': 'White', 'd-black': 'Black', 'd-welo': 'WhiteElo', 'd-belo': 'BlackElo' };
+const real = v => (v && !/^[?.\-]+$/.test(v) ? v : '');
+function fillDetails() {
+  const on = !!parsed?.moves.length; $('details').hidden = !on; $('home').classList.toggle('filling', on); if (!on) return;
+  const H = parsed.headers; for (const [id, k] of Object.entries(D)) $(id).value = real(H[k]);
+  const d = H.UTCDate || H.Date || ''; $('d-date').value = /^\d{4}\.\d\d\.\d\d$/.test(d) ? d.replace(/\./g, '-') : '';
+  $('d-result').value = ['1-0', '0-1', '1/2-1/2'].includes(parsed.result) ? parsed.result : '*'; detailNote();
+}
+function detailNote() {
+  const me = whoAmI(parsed.headers), other = known().find(n => !sameName(n, user) && [parsed.headers.White, parsed.headers.Black].some(x => x && sameName(x, n)));
+  $('d-note').textContent = me ? `You are ${SIDE[me]} here. This will be saved to ${user}.` : user && other ? `This looks like a game by ${other}, so it will be saved there.` : user ? `${user} is not one of the players, so it is saved without an account.` : '';
+}
+$('details').onchange = e => {
+  const id = e.target.id, H = parsed.headers, v = e.target.value.trim();
+  if (D[id]) { if (v) H[D[id]] = v; else delete H[D[id]]; }
+  if (id === 'd-date') { delete H.UTCDate; delete H.UTCTime; if (v) H.Date = v.replace(/-/g, '.'); else delete H.Date; }
+  if (id === 'd-result') { parsed.result = v; H.Result = v; }
+  const me = whoAmI(H); if (me && (id === 'd-white' || id === 'd-black')) { setRadio('me', me); flip = me === 'b'; }
+  detailNote(); drawBoard();
+};
 function whoAmI(H) { const u = user.toLowerCase(); return !u || !H ? '' : H.White?.toLowerCase() === u ? 'w' : H.Black?.toLowerCase() === u ? 'b' : ''; }
 $('pgn').oninput = readInput;
 $('pick').onchange = e => choose(+e.target.value);
@@ -4757,16 +4803,39 @@ $('btn-export').onclick = () => {
 
 /* ---------- Saved analyses (kept in this browser only) ---------- */
 function save() {
-  const rec = { id: G.id, me: G.me, headers: G.headers, result: G.result, cut: G.cut, startFen: G.startFen, lans: G.moves.map(m => m.lan), evals: G.evals, acc: [G.acc.w.all, G.acc.b.all], opening: G.opening, sum: summarize(G.moves, G.review, G.notes, G.acc) };
-  keep([rec, ...store.get('games', []).filter(x => x.id !== G.id && gameKey(x) !== gameKey(rec))]);
+  const rec = { id: G.id, me: G.me, headers: G.headers, result: G.result, src: G.src, cut: G.cut, startFen: G.startFen, lans: G.moves.map(m => m.lan), evals: G.evals, acc: [G.acc.w.all, G.acc.b.all], opening: G.opening, sum: summarize(G.moves, G.review, G.notes, G.acc) };
+  /* Chess.com's version of a game also replaces a pasted copy of it. */
+  keep([rec, ...store.get('games', []).filter(x => x.id !== G.id && gameKey(x) !== gameKey(rec) && !(rec.src === 'chess.com' && samePasted(x, rec)))]);
 }
 function keep(list) {
   let all = list.slice(0, 100);
   while (!store.set('games', all) && all.length > 1) all = all.slice(0, Math.ceil(all.length * .8) - (all.length < 5 ? 1 : 0));
   return all.length;
 }
+/* Each account sees its own games, plus those that belong to nobody on the list. */
+function mineToSee(g) {
+  const plays = n => [g.headers?.White, g.headers?.Black].some(x => x && sameName(x, n));
+  return !user || plays(user) || !known().some(plays);
+}
+/* Swaps pasted games for Chess.com's version once it shows up. Returns nothing; saves only if something changed. */
+function adopt(list) {
+  let all = store.get('games', []), changed = false;
+  if (!all.some(g => g.src === 'pgn' || (!g.src && !linkNo(g.headers)))) return;
+  for (const g of c960(list)) {
+    const w = pgnTag(g.pgn, 'White').toLowerCase(), b = pgnTag(g.pgn, 'Black').toLowerCase();
+    if (!all.some(x => x.src !== 'chess.com' && (x.headers?.White || '').trim().toLowerCase() === w && (x.headers?.Black || '').trim().toLowerCase() === b)) continue;
+    const p = playGame(readGames(g.pgn)[0]); if (p.error) continue;
+    const off = { headers: p.headers, result: p.result, lans: p.moves.map(m => m.lan) }, i = all.findIndex(x => samePasted(x, off) === 'same'); if (i < 0) continue;
+    const no = linkNo(off.headers), dup = no && all.some((x, k) => k !== i && x.src !== 'pgn' && linkNo(x.headers) === no), old = all[i];
+    changed = true;
+    if (dup) { all = all.filter((_, k) => k !== i); continue; }
+    all[i] = overwrite(old, off);
+    if (G?.id === old.id) { G.headers = off.headers; G.result = off.result; G.cut = false; G.src = 'chess.com'; if (view === 'game' && !drill) { drawReport(); draw(); } }
+  }
+  if (changed) { keep(all); if (view === 'home') drawSaved(); }
+}
 function drawSaved() {
-  const all = store.get('games', []); $('btn-backup').hidden = !all.length;
+  const every = store.get('games', []), all = every.filter(mineToSee); $('btn-backup').hidden = !every.length;
   $('saved').innerHTML = !all.length ? '<p class="note">Games you analyze are kept here.</p>' : all.map(g => {
     const a = g.me === 'b' ? g.acc[1] : g.me === 'w' ? g.acc[0] : null;
     return `<div class="item"><button data-open="${g.id}"><span><b>${h(gameTitle(g.headers) || g.opening.slice(4) || 'Game')}</b><small>${day(playedAt(g))}, ${Math.ceil(g.lans.length / 2)} moves</small></span><span class="r">${a == null ? `<small>${fmt(g.acc[0])} / ${fmt(g.acc[1])}</small>` : `<b>${letter(a)}</b><small>${fmt(a)}</small>`}</span></button><button class="del" data-del="${g.id}" aria-label="Delete this analysis">✕</button></div>`;
@@ -4780,7 +4849,7 @@ $('saved').onclick = e => {
 const day = t => new Date(t).toLocaleDateString();
 function unpack(g) {
   const p = playGame({ headers: { ...g.headers, ...(g.startFen !== DEFAULT_FEN ? { FEN: g.startFen } : {}) }, tokens: g.lans.map(t => ({ raw: t, t })), result: g.result });
-  return { ...p, evals: g.evals, me: g.me, id: g.id, cut: g.cut };
+  return { ...p, evals: g.evals, me: g.me, id: g.id, cut: g.cut, src: g.src };
 }
 function openSaved(id, at) {
   const g = store.get('games', []).find(x => x.id == id); if (!g) return;
@@ -4801,7 +4870,7 @@ function checkRecord(g) {
   if (!g || !Array.isArray(g.lans) || !g.lans.length || !Array.isArray(g.evals) || g.evals.length !== g.lans.length + 1 || !Number.isFinite(g.id)) return null;
   const num = x => Number.isFinite(x), line = l => l && (num(l.cp) || num(l.mate)) && Array.isArray(l.pv) && l.pv.every(x => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(x));
   if (!g.evals.every(e => Array.isArray(e?.lines) && e.lines.length && e.lines.every(line))) return null;
-  const rec = { id: g.id, me: g.me === 'w' || g.me === 'b' ? g.me : null, headers: Object.fromEntries(Object.entries(g.headers || {}).map(([k, v]) => [k, String(v)])), result: String(g.result || ''), cut: !!g.cut, startFen: String(g.startFen), lans: g.lans.map(String), evals: g.evals };
+  const rec = { id: g.id, me: g.me === 'w' || g.me === 'b' ? g.me : null, headers: Object.fromEntries(Object.entries(g.headers || {}).map(([k, v]) => [k, String(v)])), result: String(g.result || ''), ...(g.src === 'pgn' || g.src === 'chess.com' ? { src: g.src } : {}), cut: !!g.cut, startFen: String(g.startFen), lans: g.lans.map(String), evals: g.evals };
   try { return unpack(rec).moves.length === rec.lans.length ? summed(rec) : null; } catch { return null; }
 }
 /* Fills in what can be recomputed (also for games saved before trends existed). */
@@ -4884,6 +4953,7 @@ async function getGames() {
 async function ccMonth() {
   const c = cc, url = c.months.at(-1); if (!url?.startsWith('https://api.chess.com/')) throw new Error('blocked');
   const got = (await ccGet(url)).games || []; if (cc !== c) return; c.months.pop(); c.latest ||= got;
+  adopt(got);
   c.games.push(...got.filter(g => g.pgn && (!g.rules || g.rules === 'chess')).reverse());
   drawGames();
 }
@@ -4900,7 +4970,7 @@ function drawGames() {
 }
 $('cclist').onclick = e => {
   const i = e.target.closest('[data-cc]')?.dataset.cc; if (i === undefined) return;
-  $('pgn').value = cc.games[i].pgn; readInput(); if (!$('go').disabled) $('go').click();
+  $('pgn').value = cc.games[i].pgn; readInput(); if (parsed) parsed.src = 'chess.com'; if (!$('go').disabled) $('go').click();
 };
 
 /* ---------- New games open by themselves ---------- */
@@ -4922,7 +4992,7 @@ function seenFor(name) {
   return s.after ? s : { user: s.user, since: (s.end || 0) * 1000, after: [[gameNo(s.key), (s.end || 0) * 1000]] }; // saved by an earlier version
 }
 function considerNew(name, list) {
-  list = list.filter(g => g.key);
+  list = list.filter(g => g.key); adopt(list.map(g => g.game));
   const s = seenFor(name);
   if (!s) return store.set('seen', { user: name.toLowerCase(), since: Math.max(0, ...list.map(g => g.time)), after: list.map(g => [g.key, g.time]).sort((a, b) => b[1] - a[1]).slice(0, 200) });
   const known = new Set(s.after.map(x => x[0])), fresh = list.filter(g => g.time > s.since && !known.has(g.key)).sort((a, b) => a.time - b.time);
@@ -4932,7 +5002,9 @@ function considerNew(name, list) {
   store.set('seen', { user: s.user, since, after });
   const good = fresh.filter(g => g.ok).map(g => g.game); if (!good.length) return;
   if (cc?.user === name && cc.games.length) { const have = new Set(cc.games.map(g => gameNo(g.url || pgnTag(g.pgn, 'Link')))); for (const g of good) if (!have.has(gameNo(g.url))) cc.games.unshift(g); drawGames(); }
-  arrived(good.at(-1));
+  /* A game that is already analyzed, for example because it was pasted, need not open again. */
+  const done = new Set(store.get('games', []).map(g => linkNo(g.headers))), next = good.filter(g => !done.has(gameNo(g.url || pgnTag(g.pgn, 'Link')))).at(-1);
+  if (next) arrived(next);
 }
 const watching = () => store.get('watch', true) && !!user;
 function watchSoon(ms = WATCH_MS) { clearTimeout(watchTimer); if (watching()) watchTimer = setTimeout(checkNew, ms); }
@@ -4977,7 +5049,7 @@ function arrived(g) {
 function openWaiting() {
   if (!waiting || view === 'busy') return;
   const pgn = waiting; waiting = null; $('news').hidden = true;
-  toHome(); $('pgn').value = pgn; readInput(); start(parsed, whoAmI(parsed.headers) || null, +radio('depth'));
+  toHome(); $('pgn').value = pgn; readInput(); parsed.src = 'chess.com'; start(parsed, whoAmI(parsed.headers) || null, +radio('depth'));
 }
 $('news-go').onclick = () => { if (view === 'busy') { $('newstxt').textContent = 'It can start as soon as the current analysis is done.'; return; } openWaiting(); };
 $('news-no').onclick = () => { waiting = null; $('news').hidden = true; };
@@ -4991,7 +5063,7 @@ $('ccbatch').onclick = async () => {
   try { while (c.games.length < want && c.months.length && cc === c) await ccMonth(); } catch (x) { ccFail(x, c.user); }
   $('ccbatch').disabled = false; if (cc !== c || view !== 'home') return;
   const have = new Set(store.get('games', []).filter(g => g.me).map(gameKey)), depth = +radio('depth');
-  const todo = c.games.slice(0, want).map(g => playGame(readGames(g.pgn)[0])).filter(p => p.moves.length && !have.has(gameKey({ headers: p.headers, lans: p.moves.map(m => m.lan) }))).reverse();
+  const todo = c.games.slice(0, want).map(g => ({ ...playGame(readGames(g.pgn)[0]), src: 'chess.com' })).filter(p => p.moves.length && !have.has(gameKey({ headers: p.headers, lans: p.moves.map(m => m.lan) }))).reverse();
   if (!todo.length) return openTrends();
   const job = batch = { stop: false }; let failed = ''; show('busy'); scrollTo(0, 0);
   for (const [k, p] of todo.entries()) {
@@ -5013,7 +5085,7 @@ async function openTrends(note = '') {
   for (const [i, g] of old.entries()) { $('trends').innerHTML = `<p>Preparing game ${i + 1} of ${old.length}…</p>`; await new Promise(r => setTimeout(r)); if (run !== trendRun || view !== 'trends') return; try { all[all.indexOf(g)] = summed(g); } catch {} }
   if (old.length) keep(all);
   const others = known().filter(n => !sameName(n, user)), someoneElse = g => user && g.me && others.some(n => sameName(n, g.headers?.[g.me === 'w' ? 'White' : 'Black'] || ''));
-  const mine = all.filter(g => !someoneElse(g));
+  const mine = all.filter(g => mineToSee(g) && !someoneElse(g));
   TR = trends(mine); drawTrends(note, mine.filter(g => !g.me).length);
 }
 function drawTrends(note, unsided) {

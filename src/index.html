@@ -53,6 +53,12 @@
       <h2>Paste a game</h2>
       <textarea id="pgn" spellcheck="false" aria-label="Game in chess notation" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 …"></textarea>
       <p id="status" role="status">Any standard notation works, with or without move numbers and comments. You can also drop a .pgn file anywhere.</p>
+      <div id="details" hidden>
+        <input id="d-white" aria-label="White player" placeholder="White player"><input id="d-welo" aria-label="White rating" placeholder="Rating" inputmode="numeric">
+        <input id="d-black" aria-label="Black player" placeholder="Black player"><input id="d-belo" aria-label="Black rating" placeholder="Rating" inputmode="numeric">
+        <input id="d-date" type="date" aria-label="Date played"><select id="d-result" aria-label="Result"><option value="*">No result</option><option value="1-0">White won</option><option value="0-1">Black won</option><option value="1/2-1/2">Draw</option></select>
+        <p id="d-note" class="note"></p>
+      </div>
       <label id="pickwrap" hidden>Which game? <select id="pick"></select></label>
       <div class="row">
         <fieldset><legend>You played</legend><div class="seg" id="seg-me">

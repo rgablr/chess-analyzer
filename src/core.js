@@ -564,6 +564,24 @@ function trends(records) {
   };
 }
 
+/* ---------- Pasted games and Chess.com's own copy ---------- */
+const linkNo = H => /(\d+)\/?$/.exec(H?.Link || '')?.[1] || '';
+/* Is `rec`, a saved game that was pasted in, the same game as Chess.com's `off` ({headers, lans})?
+   'same' = every move matches, 'part' = the pasted one stops early, '' = a different game. */
+function samePasted(rec, off) {
+  if (rec.src === 'chess.com' || (!rec.src && linkNo(rec.headers))) return '';
+  const nm = H => [H?.White, H?.Black].map(x => (x || '').trim().toLowerCase()), [a, b] = nm(rec.headers), [c, d] = nm(off.headers);
+  if (!a || !b || a !== c || b !== d) return '';
+  const n = linkNo(rec.headers); if (n && linkNo(off.headers) && n !== linkNo(off.headers)) return '';
+  const day = H => H?.UTCDate || H?.Date, dated = x => /^\d{4}\.\d\d\.\d\d$/.test(x || '');
+  /* a day and a half of slack, because a pasted date may be local time */
+  if (dated(day(rec.headers)) && dated(day(off.headers)) && Math.abs(playedAt({ headers: rec.headers }) - playedAt({ headers: off.headers })) > 36 * 3600000) return '';
+  if (rec.lans.length > off.lans.length || !rec.lans.every((l, i) => l === off.lans[i])) return '';
+  return rec.lans.length === off.lans.length ? 'same' : rec.lans.length >= 8 ? 'part' : '';
+}
+/* Chess.com's details replace the pasted ones. The moves are identical, so the analysis stays valid. */
+const overwrite = (rec, off) => ({ ...rec, headers: { ...off.headers }, result: off.result, cut: false, src: 'chess.com' });
+
 /* ---------- Export ---------- */
 function annotatedPgn(game) {
   const h = { ...game.headers, Annotator: 'Chess Analyzer (Stockfish 19 lite)' };

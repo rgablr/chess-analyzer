@@ -3,7 +3,7 @@ import test from 'node:test'; import assert from 'node:assert/strict';
 import fs from 'node:fs'; import { createRequire } from 'node:module';
 const { Chess } = createRequire(import.meta.url)('../vendor/chess.js');
 const src = fs.readFileSync(new URL('../src/core.js', import.meta.url), 'utf8');
-const C = new Function('Chess', src + ';return {readGames,playGame,winPct,material,reasons,gradeGame,explain,letter,showScore,isSacrifice,finalEval,exchange,ending,trends,drawbacks}')(Chess);
+const C = new Function('Chess', src + ';return {readGames,playGame,winPct,material,reasons,gradeGame,explain,letter,showScore,isSacrifice,finalEval,exchange,ending,trends,drawbacks,samePasted,overwrite}')(Chess);
 const sans = t => { const g = C.readGames(t); const p = C.playGame(g[0]); return [p.moves.map(m => m.san).join(' '), p.error]; };
 const same = (t, want) => assert.deepEqual(sans(t), [want, '']);
 const R = 'e4 e5 Nf3 Nc6 Bb5 a6';
@@ -59,4 +59,13 @@ test('notes name what a quiet move does', () => {
   assert.match(why('[FEN "4k3/8/8/8/8/8/6PP/r5K1 w - - 0 1"]\n1. Kf2'), /out of check/);
   const m = play('1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. Be2 Bc5 5. d3 d6 6. Na4').at(-1);
   assert.ok(C.drawbacks(new Chess(m.before), new Chess(m.after), m).some(x => /edge/.test(x)));
+});
+test('a pasted game is matched to the Chess.com copy', () => {
+  const lans = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5', 'c2c3', 'g8f6', 'd2d3'], off = { headers: { White: 'Me', Black: 'Foe', UTCDate: '2026.12.30', UTCTime: '02:00:00', Link: 'https://www.chess.com/game/live/77' }, result: '1-0', lans };
+  const rec = (h, l = lans, x = {}) => ({ src: 'pgn', headers: { White: 'me ', Black: 'FOE', Date: '2026.12.29', ...h }, lans: l, evals: [1], ...x });
+  assert.equal(C.samePasted(rec({}), off), 'same'); assert.equal(C.samePasted(rec({}, lans.slice(0, 8)), off), 'part');
+  assert.equal(C.samePasted(rec({}, lans.slice(0, 3)), off), ''); assert.equal(C.samePasted(rec({ Black: 'Else' }), off), ''); assert.equal(C.samePasted(rec({ Black: undefined }), off), '');
+  assert.equal(C.samePasted(rec({ Date: '2026.12.20' }), off), ''); assert.equal(C.samePasted(rec({}, [...lans.slice(0, 8), 'e1g1']), off), '');
+  assert.equal(C.samePasted(rec({ Link: 'https://www.chess.com/game/live/78' }), off), ''); assert.equal(C.samePasted(rec({}, lans, { src: 'chess.com' }), off), '');
+  const o = C.overwrite(rec({}), off); assert.equal(o.headers.Link, off.headers.Link); assert.deepEqual(o.evals, [1]); assert.equal(o.src, 'chess.com');
 });
