@@ -92,7 +92,8 @@ test('brilliant: a piece left under attack on purpose counts, one that was lost 
   const trade = new Chess('r2qr1k1/ppp2ppp/4Bn2/2n5/8/1PB2Q2/P1PP1PPP/R3K1NR w KQ - 1 11');
   assert.equal(C.sacrificed(trade.move('Ne2')), null);
 });
-test('great: a clear margin, but not for taking a free piece, taking back, or having hardly any choice', () => {
+test('great: a clear margin, but not for taking a free piece, taking back, or a king with hardly anywhere to go', () => {
+  assert.equal(one('r1b1k1nr/ppp2ppp/2n5/8/Qb1P3q/2N1P3/PP1N2PP/R1B1KB1R w KQkq - 1 10', 'g3', [{ cp: 33, pv: [] }, { cp: -190, pv: ['e1e2'] }], [{ cp: -33, pv: [] }])[0], 'great'); // a pawn blocks the check and hits the queen
   const fen = '1r1q1rk1/pp1n1pbp/n2p2p1/2pPp3/2P1PP2/P1N1B3/1P2B1PP/2RQ1RK1 w - - 1 15', after = [{ cp: -285, pv: [] }];
   const [g, text] = one(fen, 'f5', [{ cp: 285, pv: [] }, { cp: 110, pv: ['g2g3'] }], after); assert.equal(g, 'great'); assert.match(text('w'), /^You found the strongest move by a wide margin\. The next best, g3, would have left you with a 60% winning chance instead of 74%\./);
   assert.match(one(fen, 'f5', [{ cp: 60, pv: [] }, { cp: -110, pv: ['g2g3'] }], [{ cp: -60, pv: [] }])[1]('b'), /^The one move that works\. The next best, g3, would have left White with/);

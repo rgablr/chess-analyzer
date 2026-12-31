@@ -223,7 +223,7 @@ body.home main{grid-template-rows:auto minmax(0,1fr)}
   </section>
   <section id="trends" hidden></section>
 </main>
-<footer>Version 1.11.0 · Made by rgablr</footer>
+<footer>Version 1.11.1 · Made by rgablr</footer>
 <script type="text/plain" id="engine-js">/*!
  * Stockfish.js 19 (c) 2026, Chess.com, LLC
  * https://github.com/nmrugg/stockfish.js
@@ -4015,7 +4015,7 @@ const isSacrifice = (m, isBest, gap) => { const p = sacrificed(m); return !!p &&
    games: down to 12 the extra moves still changed who was better, below that they were mostly wins getting bigger. */
 const GREAT_GAP = 12;
 function isGreat(m, last, legal, wBest, wNext) {
-  if (wBest < 40 || wBest - wNext < GREAT_GAP || legal <= 3 || m.san.endsWith('#')) return false;
+  if (wBest < 40 || wBest - wNext < GREAT_GAP || (legal <= 3 && m.piece === 'k') /* a king with hardly anywhere to go */ || m.san.endsWith('#')) return false;
   if (m.captured && last?.captured && last.to === m.to) return false; // taking back
   return !(m.captured && exchange(new Chess(m.before), m.to, m.color) >= 2); // taking something that was simply free
 }

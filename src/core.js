@@ -390,7 +390,7 @@ const isSacrifice = (m, isBest, gap) => { const p = sacrificed(m); return !!p &&
    games: down to 12 the extra moves still changed who was better, below that they were mostly wins getting bigger. */
 const GREAT_GAP = 12;
 function isGreat(m, last, legal, wBest, wNext) {
-  if (wBest < 40 || wBest - wNext < GREAT_GAP || legal <= 3 || m.san.endsWith('#')) return false;
+  if (wBest < 40 || wBest - wNext < GREAT_GAP || (legal <= 3 && m.piece === 'k') /* a king with hardly anywhere to go */ || m.san.endsWith('#')) return false;
   if (m.captured && last?.captured && last.to === m.to) return false; // taking back
   return !(m.captured && exchange(new Chess(m.before), m.to, m.color) >= 2); // taking something that was simply free
 }
