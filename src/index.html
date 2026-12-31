@@ -78,7 +78,11 @@
         <p id="ccstatus" class="note" role="status"></p>
         <label id="watchrow" class="check" hidden><input type="checkbox" id="ccwatch"> <span>Open and analyze my new games automatically<small id="watchtxt" class="note"></small></span></label>
         <div id="cclist" class="list"></div>
-        <div class="row"><button id="ccbatch" hidden>Analyze my last 20 games</button><button id="ccget"></button></div>
+        <div id="ccperiodbox" hidden><label for="ccperiod" class="note">Analyze many games at once</label>
+          <div id="ccdates" hidden><input type="date" id="ccfrom" aria-label="From"><span>to</span><input type="date" id="ccto" aria-label="To"></div>
+          <div class="row" id="ccrun"><select id="ccperiod"><option value="n20">Last 20 games</option><option value="d0">Today</option><option value="d7">Last 7 days</option><option value="d30">Last 30 days</option><option value="d90">Last 3 months</option><option value="d365">Last 12 months</option><option value="dates">Choose dates</option></select><button id="ccbatch">Analyze</button></div>
+          <p id="ccnote" class="note" role="status"></p></div>
+        <div class="row"><button id="ccget"></button></div>
       </section>
       <section class="block" id="savedblock"><h3>Saved analyses</h3><div id="saved" class="list"></div>
         <div class="row"><button id="btn-backup">Back up to a file</button><button id="btn-restore">Restore a backup</button><input id="restorefile" type="file" accept=".json" hidden></div><p id="backuptxt" class="note" role="status"></p></section>

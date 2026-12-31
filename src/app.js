@@ -728,7 +728,7 @@ async function start(game, me, depth) {
 }
 $('cancel').onclick = () => { if (runner?.over) return runner.done(); if (batch) batch.stop = true; pool.forEach(e => e.quit()); };
 function open() { stopTour(); drill = null; leaveLine(); sel = null; flip = G.me === 'b'; ply = 0; show('game'); drawReport(); draw(); scrollTo(0, 0); }
-function toHome() { stopTour(); drill = null; leaveLine(); sel = null; show('home'); drawSaved(); drawBoard(); }
+function toHome() { stopTour(); drill = null; leaveLine(); sel = null; show('home'); drawSaved(); drawBoard(); if (cc?.stale) drawGames(); }
 $('btn-new').onclick = () => { if (view === 'busy') return $('cancel').click(); $('pgn').value = ''; setRadio('me', ''); toHome(); readInput(); $('pgn').focus(); };
 $('btn-export').onclick = () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([annotatedPgn(G)], { type: 'application/x-chess-pgn' }));
@@ -742,10 +742,16 @@ function save() {
   keep([rec, ...store.get('games', []).filter(x => x.id !== G.id && gameKey(x) !== gameKey(rec) && !(rec.src === 'chess.com' && samePasted(x, rec)))]);
 }
 function keep(list) {
-  let all = list.slice(0, 100);
-  while (!store.set('games', all) && all.length > 1) all = all.slice(0, Math.ceil(all.length * .8) - (all.length < 5 ? 1 : 0));
+  /* The newest games keep the engine's full output. Older ones keep everything but that, which is most of the size:
+     they still count in the trends, and opening one analyzes it again. */
+  let full = 100, all = list.slice(0, 3000).map((g, i) => (i < full ? g : light(g)));
+  while (!store.set('games', all) && all.length > 1) {
+    if (full > 5) { full = Math.floor(full * .7); all = all.map((g, i) => (i < full ? g : light(g))); }
+    else all = all.slice(0, Math.ceil(all.length * .8) - (all.length < 5 ? 1 : 0));
+  }
   return all.length;
 }
+function light(g) { if (!g.evals) return g; try { const { evals, ...rest } = g.sum ? g : summed(g); return rest; } catch { return g; } }
 /* Each account sees its own games, plus those that belong to nobody on the list. */
 function mineToSee(g) {
   const plays = n => [g.headers?.White, g.headers?.Black].some(x => x && sameName(x, n));
@@ -803,6 +809,7 @@ async function fetchClock(g) {
 }
 function openSaved(id, at) {
   const g = store.get('games', []).find(x => x.id == id); if (!g) return;
+  if (!g.evals) return start({ ...unpack(g), error: g.cut ? 'cut' : '' }, g.me, +radio('depth')).then(() => { if (view === 'game' && at != null) go(at); });
   G = unpack(g); derive(); open(); if (at != null) go(at);
   fetchClock(g);
 }
@@ -818,11 +825,20 @@ $('btn-restore').onclick = () => $('restorefile').click();
 $('restorefile').onchange = e => { if (e.target.files[0]) restore(e.target.files[0]); e.target.value = ''; };
 /* Accepts only records that really are complete analyses, and rebuilds them field by field. */
 function checkRecord(g) {
+  if (g && !g.evals && g.sum) return checkLight(g);
   if (!g || !Array.isArray(g.lans) || !g.lans.length || !Array.isArray(g.evals) || g.evals.length !== g.lans.length + 1 || !Number.isFinite(g.id)) return null;
   const num = x => Number.isFinite(x), line = l => l && (num(l.cp) || num(l.mate)) && Array.isArray(l.pv) && l.pv.every(x => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(x));
   if (!g.evals.every(e => Array.isArray(e?.lines) && e.lines.length && e.lines.every(line))) return null;
   const rec = { id: g.id, me: g.me === 'w' || g.me === 'b' ? g.me : null, headers: Object.fromEntries(Object.entries(g.headers || {}).map(([k, v]) => [k, String(v)])), result: String(g.result || ''), ...(g.src === 'pgn' || g.src === 'chess.com' ? { src: g.src } : {}), cut: !!g.cut, startFen: String(g.startFen), lans: g.lans.map(String), ...(Array.isArray(g.clks) && g.clks.length === g.lans.length ? { clks: g.clks.map(x => (num(x) && x >= 0 ? x : null)) } : {}), evals: g.evals };
   try { return unpack(rec).moves.length === rec.lans.length ? summed(rec) : null; } catch { return null; }
+}
+function checkLight(g) {
+  try {
+    const pct = x => (Number.isFinite(x) && x >= 0 && x <= 100 ? x : null), n = g.lans.length;
+    const side = s => ({ phases: Object.fromEntries(['opening', 'middlegame', 'endgame'].map(p => [p, pct(s.phases?.[p])])), tags: Object.fromEntries(Object.entries(s.tags || {}).filter(([t, l]) => LESSONS[t] && Array.isArray(l)).map(([t, l]) => [t, l.filter(x => Number.isInteger(x?.[0]) && x[0] >= 0 && x[0] < n && Number.isFinite(x[1])).map(x => [x[0], x[1]])])) });
+    const rec = { id: g.id, me: g.me === 'w' || g.me === 'b' ? g.me : null, headers: Object.fromEntries(Object.entries(g.headers || {}).map(([k, v]) => [k, String(v)])), result: String(g.result || ''), ...(g.src === 'pgn' || g.src === 'chess.com' ? { src: g.src } : {}), cut: !!g.cut, startFen: String(g.startFen), lans: g.lans.map(String), ...(Array.isArray(g.clks) && g.clks.length === n ? { clks: g.clks.map(x => (Number.isFinite(x) && x >= 0 ? x : null)) } : {}), acc: [pct(g.acc?.[0]), pct(g.acc?.[1])], opening: String(g.opening || ''), sum: { w: side(g.sum.w), b: side(g.sum.b) } };
+    return n && Number.isFinite(g.id) && unpack(rec).moves.length === n ? rec : null;
+  } catch { return null; }
 }
 /* Fills in what can be recomputed (also for games saved before trends existed). */
 function summed(rec) {
@@ -883,7 +899,7 @@ function pickUser(name) {
   if (name) { store.set('users', [name, ...known().filter(n => !sameName(n, name))].slice(0, 8)); store.set('user', name); }
   copies.clear();
   $('btn-user').textContent = name ? `${name} (switch)` : 'Choose username';
-  $('cclist').innerHTML = ''; $('ccbatch').hidden = true; $('watchrow').hidden = !name; $('watchtxt').textContent = '';
+  $('cclist').innerHTML = ''; $('ccperiodbox').hidden = true; $('watchrow').hidden = !name; $('watchtxt').textContent = '';
   $('ccget').textContent = name ? 'Refresh' : 'Choose a username';
   $('ccstatus').textContent = name ? '' : 'Choose a username to load your games here. Everything else works without one.';
   toHome(); if (name) getGames();
@@ -891,32 +907,41 @@ function pickUser(name) {
 $('ccget').onclick = () => (user ? getGames() : toWelcome());
 const ccArchives = name => `https://api.chess.com/pub/player/${encodeURIComponent(name.toLowerCase())}/games/archives`;
 async function getGames() {
-  const name = user, mine = cc = { user: name, games: [], months: [] };
-  $('ccstatus').textContent = 'Getting your games…'; $('cclist').innerHTML = ''; $('ccbatch').hidden = true;
+  const name = user, mine = cc = { user: name, games: [], months: [] }; let ready; mine.ready = new Promise(ok => { ready = ok; }); $('ccnote').textContent = '';
+  $('ccstatus').textContent = 'Getting your games…'; $('cclist').innerHTML = ''; $('ccperiodbox').hidden = true;
   try {
     const months = (await ccGet(ccArchives(name))).archives || [];
     if (cc !== mine) return; cc.months = months;
     if (!months.length) { $('ccstatus').textContent = 'This player has no finished games yet.'; return watchSoon(); }
     await ccMonth(); if (cc !== mine) return;
     considerNew(name, cc.latest.map(fromJson)); if (cc === mine && view !== 'busy') checkNew(true); else watchSoon();
-  } catch (x) { if (cc === mine) { ccFail(x, name); watchSoon(); } }
+  } catch (x) { if (cc === mine) { ccFail(x, name); watchSoon(); } } finally { ready(); }
 }
-async function ccMonth() {
-  const c = cc, url = c.months.at(-1); if (!url?.startsWith('https://api.chess.com/')) throw new Error('blocked');
+/* One month at a time, because the list, the period picker and the rating graph can all ask. */
+let ccQueue = Promise.resolve();
+const ccMonth = () => (ccQueue = ccQueue.catch(() => {}).then(ccMonthNow));
+/* Loads older months until everything since `from` is here. */
+async function ccBack(from) {
+  const c = cc; await c.ready;
+  const ends = url => { const m = /(\d{4})\/(\d\d)$/.exec(url); return m ? Date.UTC(+m[1], +m[2], 2) : 0; }; // a day over, for time zones
+  while (cc === c && c.months.length && ends(c.months.at(-1)) > from) await ccMonth();
+}
+async function ccMonthNow() {
+  const c = cc; if (!c.months.length) return; const url = c.months.at(-1); if (!url?.startsWith('https://api.chess.com/')) throw new Error('blocked');
   const got = (await ccGet(url)).games || []; if (cc !== c) return; c.months.pop(); c.latest ||= got;
   adopt(got);
   c.games.push(...got.filter(g => g.pgn && (!g.rules || g.rules === 'chess')).reverse());
   drawGames();
 }
 function drawGames() {
-  const c = cc;
+  const c = cc; c.stale = view !== 'home'; if (c.stale) return; // drawn when the list is next on screen
   $('ccstatus').textContent = `${c.games.length} games loaded. Pick one to analyze it.`;
   $('cclist').innerHTML = c.games.map((g, i) => {
     const H = readGames(g.pgn.split('\n\n')[0] + '\n\n1. e4')[0].headers, b = H.Black?.toLowerCase() === c.user.toLowerCase();
     const res = H.Result === '1/2-1/2' ? 'Draw' : (H.Result === '1-0') !== b ? 'Won' : 'Lost';
     return `<div class="item"><button data-cc="${i}"><span><b>${h(b ? H.White : H.Black)} (${h(b ? H.WhiteElo : H.BlackElo)})</b><small>${h((H.UTCDate || H.Date || '').replace(/\./g, '-'))}${g.time_class ? ', ' + h(g.time_class) : ''}, you had ${b ? 'Black' : 'White'}</small></span><span class="r"><b>${res}</b></span></button></div>`;
   }).join('') + (c.months.length ? '<button id="ccmore">Load older games</button>' : '');
-  $('ccbatch').hidden = !c.games.length;
+  $('ccperiodbox').hidden = !c.games.length;
   if (c.months.length) $('ccmore').onclick = async e => { e.target.disabled = true; try { await ccMonth(); } catch (x) { ccFail(x, c.user); e.target.disabled = false; } };
 }
 $('cclist').onclick = e => {
@@ -1008,31 +1033,104 @@ $('ccwatch').onchange = e => { store.set('watch', e.target.checked); $('watchtxt
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; document.title = 'Chess Analyzer'; if (Date.now() - lastCheck > 20000) checkNew(true); });
 
 /* ---------- Many games at once ---------- */
-let batch = null;
+let batch = null, batchTodo = null;
+const DAY = 86400000;
+const span = ms => { const m = ms / 60000; return m < 1 ? 'less than a minute' : m < 1.5 ? 'about a minute' : m < 90 ? `about ${Math.round(m)} minutes` : `about ${Math.round(m / 6) / 10} hours`; };
+const roughPlies = pgn => 2 * (+[...pgn.slice(pgn.lastIndexOf(']\n') + 1).matchAll(/(\d+)\.+\s/g)].at(-1)?.[1] || 40);
+const timeOf = g => fromJson(g).time;
+function period() {
+  const v = $('ccperiod').value, today = new Date(); today.setHours(0, 0, 0, 0);
+  if (v === 'n20') return { n: 20 };
+  if (v !== 'dates') return { from: v === 'd0' ? +today : Date.now() - v.slice(1) * DAY, to: Infinity };
+  const [a, b] = ['ccfrom', 'ccto'].map(id => ($(id).value ? new Date($(id).value + 'T00:00:00') : null)); if (!a || !b || a > b) return null;
+  b.setDate(b.getDate() + 1); return { from: +a, to: +b - 1 };
+}
+$('ccperiod').onchange = () => { $('ccdates').hidden = $('ccperiod').value !== 'dates'; $('ccnote').textContent = $('ccperiod').value === 'n20' ? '' : SLOW; batchTodo = null; };
+const SLOW = 'Many games can take a while, and longer on a slower device. Keep this page open while it works.';
 $('ccbatch').onclick = async () => {
-  const c = cc, want = 20; $('ccbatch').disabled = true;
-  try { while (c.games.length < want && c.months.length && cc === c) await ccMonth(); } catch (x) { ccFail(x, c.user); }
-  $('ccbatch').disabled = false; if (cc !== c || view !== 'home') return;
-  const have = new Set(store.get('games', []).filter(g => g.me).map(gameKey)), depth = +radio('depth');
-  const todo = c.games.slice(0, want).map(g => ({ ...playGame(readGames(g.pgn)[0]), src: 'chess.com' })).filter(p => p.moves.length && !have.has(gameKey({ headers: p.headers, lans: p.moves.map(m => m.lan) }))).reverse();
-  if (!todo.length) return openTrends();
-  const job = batch = { stop: false }; let failed = ''; show('busy'); scrollTo(0, 0);
-  for (const [k, p] of todo.entries()) {
-    if (job.stop) break;
-    const note = `Game ${k + 1} of ${todo.length}: ${gameTitle(p.headers)}`; $('busytxt').textContent = note;
-    runStart(p, whoAmI(p.headers));
-    try { finish(p, await analyze(p, depth, (d, n, ev) => { runProgress(ev); $('bar').value = (k + d / n) / todo.length; }), whoAmI(p.headers) || null); save(); }
-    catch (e) { if (e.message !== 'cancelled') failed = e.message; break; }
-  }
-  batch = null; runStop(); openTrends(failed || (job.stop ? 'Stopped early. The games finished so far are included.' : ''));
+  const c = cc, P1 = period(), note = $('ccnote'); batchTodo = null;
+  if (!P1) { note.textContent = 'Pick a start date and an end date that comes after it.'; return; }
+  $('ccbatch').disabled = true; note.textContent = 'Finding your games…'; let late = false;
+  try { if (P1.n) { while (c.games.length < P1.n && c.months.length && cc === c) await ccMonth(); } else await ccBack(P1.from); } catch (x) { late = true; if (!c.games.length) ccFail(x, c.user); }
+  $('ccbatch').disabled = false; note.textContent = ''; if (cc !== c || view !== 'home') return;
+  const list = P1.n ? c.games.slice(0, P1.n) : c.games.filter(g => { const t = timeOf(g); return t >= P1.from && t <= P1.to; });
+  const have = new Set(store.get('games', []).filter(g => g.me).map(gameKey)), read = g => ({ ...playGame(readGames(g.pgn)[0]), src: 'chess.com' });
+  const key = g => { const p = read(g); return gameKey({ headers: p.headers, lans: p.moves.map(m => m.lan) }); };
+  const todo = list.filter(g => !have.has(pgnTag(g.pgn, 'Link') || key(g))).reverse(), missing = late ? 'Chess.com did not send every month, so some games may be missing. ' : '';
+  if (!list.length) { note.textContent = missing + 'No games found in that period.'; return; }
+  if (!todo.length) return openTrends(missing + (P1.n ? '' : `All ${list.length} games from that period were already analyzed.`));
+  const depth = +radio('depth'), pace = store.get('pace', {})[depth], plies = todo.reduce((n, g) => n + roughPlies(g.pgn), 0);
+  if (todo.length <= 20) return batchRun(todo, read, depth);
+  batchTodo = () => batchRun(todo, read, depth);
+  note.innerHTML = `${missing}<b>${todo.length} games to analyze${list.length > todo.length ? `, ${list.length - todo.length} already done` : ''}.</b> ${pace ? `On this device that should take ${span(pace * plies)}. ` : ''}It can take longer on a slower device${depth > 12 ? ', and the Quick depth is faster' : ''}. Keep this page open. If you stop early, finished games are kept.<span class="row"><button class="primary" data-b="go">Start</button><button data-b="no">Not now</button></span>`;
 };
+$('ccnote').onclick = e => { const a = e.target.dataset?.b, run = batchTodo; if (!a) return; batchTodo = null; $('ccnote').textContent = ''; if (a === 'go') run?.(); };
+async function batchRun(todo, read, depth) {
+  const job = batch = { stop: false }, size = todo.map(g => roughPlies(g.pgn)), all = size.reduce((a, b) => a + b, 0); let failed = '', done = 0, spent = 0, awake = null;
+  show('busy'); scrollTo(0, 0); $('bar').value = 0;
+  try { awake = await navigator.wakeLock?.request('screen'); } catch {} // keeps the screen from sleeping, where the browser allows it
+  for (const [k, g] of todo.entries()) {
+    if (job.stop) break;
+    const p = read(g); if (!p.moves.length) { done += size[k]; continue; }
+    $('busytxt').textContent = `Game ${k + 1} of ${todo.length}: ${gameTitle(p.headers)}${spent ? `. Time left: ${span(spent / done * (all - done))}` : ''}`;
+    runStart(p, whoAmI(p.headers)); const t = performance.now();
+    try { finish(p, await analyze(p, depth, (d, n, ev) => { runProgress(ev); $('bar').value = (done + size[k] * d / n) / all; }), whoAmI(p.headers) || null); save(); }
+    catch (e) { if (e.message !== 'cancelled') failed = e.message; break; }
+    spent += performance.now() - t; done += size[k]; store.set('pace', { ...store.get('pace', {}), [depth]: spent / done });
+  }
+  awake?.release?.().catch(() => {}); batch = null; runStop(); openTrends(failed || (job.stop ? 'Stopped early. The games finished so far are included.' : ''));
+}
+
+/* ---------- Rating graph: from the Chess.com list, analyzed or not ---------- */
+const MODES = { bullet: 'Bullet', blitz: 'Blitz', rapid: 'Rapid', daily: 'Daily' };
+const modeOf = tc => { if (/\//.test(tc || '')) return 'daily'; const m = /^(\d+)(?:\+(\d+))?$/.exec(tc || ''); if (!m) return ''; const s = +m[1] + 40 * (m[2] || 0); return s < 180 ? 'bullet' : s < 600 ? 'blitz' : 'rapid'; };
+let elo = { days: 90, mode: '', busy: false, note: '' }, eloPts = [];
+function ratings(from) {
+  const by = new Map(), add = (key, at, mode, H) => { const w = H('White'), b = H('Black'), me = sameName(w || '', user) ? 'White' : sameName(b || '', user) ? 'Black' : '', r = +H(me + 'Elo'); if (me && MODES[mode] && r > 0 && at >= from) by.set(key, { at, mode, r, foe: me === 'White' ? b : w }); };
+  for (const g of store.get('games', [])) if (linkNo(g.headers)) add(linkNo(g.headers), playedAt(g), modeOf(g.headers.TimeControl), k => g.headers[k]);
+  if (cc && sameName(cc.user, user)) for (const g of cc.games) if (g.rated === false) by.delete(gameNo(g.url)); /* a saved copy does not say it was unrated */ else add(gameNo(g.url || pgnTag(g.pgn, 'Link')), timeOf(g), g.time_class || modeOf(pgnTag(g.pgn, 'TimeControl')), k => pgnTag(g.pgn, k));
+  return [...by.values()].sort((a, b) => a.at - b.at);
+}
+async function openElo() {
+  if (!user || !$('elobox')) return;
+  elo.busy = !!cc; elo.note = ''; drawElo(); if (!cc) return; const c = cc, run = (elo.run = {});
+  try { await ccBack(Date.now() - elo.days * DAY); } catch { elo.note = 'Chess.com did not send every month, so some games may be missing.'; }
+  if (cc !== c || elo.run !== run) return; elo.busy = false; if (view === 'trends' && $('elobox')) drawElo();
+}
+function drawElo() {
+  const box = $('elobox'), all = ratings(Date.now() - elo.days * DAY), count = {}; for (const x of all) count[x.mode] = (count[x.mode] || 0) + 1;
+  const modes = Object.keys(count).sort((a, b) => count[b] - count[a]), mode = count[elo.mode] ? elo.mode : modes[0], pts = eloPts = all.filter(x => x.mode === mode);
+  const top = pts.reduce((a, b) => (b.r > (a?.r ?? 0) ? b : a), null), diff = pts.length > 1 ? pts.at(-1).r - pts[0].r : 0;
+  box.innerHTML = `<h3>Chess.com rating</h3><div class="row">${modes.length ? `<select id="e-mode" aria-label="Game mode">${modes.map((m, i) => `<option value="${m}"${m === mode ? ' selected' : ''}>${MODES[m]}, ${count[m]} game${count[m] > 1 ? 's' : ''}${i ? '' : ' (most played)'}</option>`).join('')}</select>` : ''}<select id="e-days" aria-label="Period">${[[30, 'Last 30 days'], [90, 'Last 3 months'], [365, 'Last 12 months']].map(([d, t]) => `<option value="${d}"${d === elo.days ? ' selected' : ''}>${t}</option>`).join('')}</select>${elo.busy ? '<span class="note">Loading older games…</span>' : ''}</div>
+    ${pts.length > 1 ? `<p><b>${pts.at(-1).r}</b> now, ${diff ? `${diff > 0 ? 'up' : 'down'} ${Math.abs(diff)}` : 'no change'} since ${day(pts[0].at)}. Highest: ${top.r} on ${day(top.at)}.</p><div id="elograph"><svg id="esvg" role="img" aria-label="${MODES[mode]} rating from ${pts[0].r} to ${pts.at(-1).r} over ${pts.length} games"></svg><div id="etip" class="tipbox" hidden></div></div>` : elo.busy ? '' : '<p>Not enough rated games in this period to draw a graph.</p>'}${elo.note ? `<p class="note">${elo.note}</p>` : ''}`;
+  if ($('e-mode')) $('e-mode').onchange = e => { elo.mode = e.target.value; drawElo(); }; $('e-days').onchange = e => { elo.days = +e.target.value; openElo(); };
+  if (pts.length > 1) { drawEloLine(); eloSize.disconnect(); eloSize.observe($('elograph')); }
+}
+const eloSize = new ResizeObserver(() => { if (view === 'trends' && $('esvg')) drawEloLine(); });
+function drawEloLine() {
+  const svg = $('esvg'), g = eloPts, W = svg.clientWidth || 600, H = 240, rs = g.map(x => x.r), step = [10, 20, 25, 50, 100, 200, 250, 500].find(s => (Math.max(...rs) - Math.min(...rs)) / s <= 4) || 1000;
+  const lo = Math.floor(Math.min(...rs) / step) * step, hi = Math.max(lo + step, Math.ceil(Math.max(...rs) / step) * step), t0 = g[0].at, t1 = Math.max(g.at(-1).at, t0 + 1);
+  const X = t => 48 + (t - t0) / (t1 - t0) * (W - 64), Y = v => 12 + (hi - v) / (hi - lo) * (H - 44), ticks = []; for (let v = lo; v <= hi; v += step) ticks.push(v);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = ticks.map(v => `<line x1="48" x2="${W - 8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="40" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join('')
+    + `<path d="M${g.map(x => `${X(x.at).toFixed(1)} ${Y(x.r).toFixed(1)}`).join('L')}" fill="none" stroke="var(--wood)" stroke-width="2" stroke-linejoin="round"/>`
+    + (g.length <= 40 ? g : [g.at(-1)]).map(x => `<circle cx="${X(x.at)}" cy="${Y(x.r)}" r="4" fill="var(--wood)" stroke="var(--bg)" stroke-width="2"/>`).join('') + '<circle id="edot" r="6" fill="var(--wood)" stroke="var(--bg)" stroke-width="2" visibility="hidden"/>'
+    + `<text x="48" y="${H - 6}">${day(t0)}</text><text x="${W - 8}" y="${H - 6}" text-anchor="end">${day(g.at(-1).at)}</text>`;
+  const tip = $('etip');
+  svg.onpointermove = e => {
+    const x = e.clientX - svg.getBoundingClientRect().left, n = g.reduce((a, b) => (Math.abs(X(b.at) - x) < Math.abs(X(a.at) - x) ? b : a)), dot = $('edot');
+    dot.setAttribute('cx', X(n.at)); dot.setAttribute('cy', Y(n.r)); dot.setAttribute('visibility', 'visible'); tip.textContent = `${n.r} on ${day(n.at)}, vs ${n.foe || 'opponent'}`; tip.hidden = false;
+    const half = tip.offsetWidth / 2; tip.style.left = Math.max(half, Math.min(W - half, X(n.at))) + 'px'; tip.style.top = Math.max(28, Y(n.r) - 10) + 'px';
+  };
+  svg.onpointerleave = () => { tip.hidden = true; $('edot').setAttribute('visibility', 'hidden'); };
+}
 
 /* ---------- Trends page ---------- */
 let TR = null, trendRun = 0;
 $('btn-trends').onclick = () => openTrends();
 async function openTrends(note = '') {
   stopTour(); drill = null; leaveLine(); sel = null; show('trends'); scrollTo(0, 0);
-  const run = ++trendRun, all = store.get('games', []), old = all.filter(g => !g.sum);
+  const run = ++trendRun, all = store.get('games', []), old = all.filter(g => !g.sum && g.evals);
   for (const [i, g] of old.entries()) { $('trends').innerHTML = `<p>Preparing game ${i + 1} of ${old.length}…</p>`; await new Promise(r => setTimeout(r)); if (run !== trendRun || view !== 'trends') return; try { all[all.indexOf(g)] = summed(g); } catch {} }
   if (old.length) keep(all);
   const others = known().filter(n => !sameName(n, user)), someoneElse = g => user && g.me && others.some(n => sameName(n, g.headers?.[g.me === 'w' ? 'White' : 'Black'] || ''));
@@ -1041,18 +1139,20 @@ async function openTrends(note = '') {
 }
 function drawTrends(note, unsided) {
   const t = TR, n = t.games.length, box = $('trends');
-  if (!n) { box.innerHTML = `<h2>Your trends</h2><p>${note ? h(note) + ' ' : ''}Nothing to show yet. Choose "Analyze my last 20 games", or analyze a few games with your color selected.</p><button class="primary" id="t-home">Go to my games</button>`; $('t-home').onclick = toHome; return; }
+  if (!n) { box.innerHTML = `<h2>Your trends</h2><section id="elobox"></section><p>${note ? h(note) + ' ' : ''}No analyzed games yet. Use "Analyze many games at once" next to your Chess.com games, or analyze a few games with your color selected.</p><button class="primary" id="t-home">Go to my games</button>`; $('t-home').onclick = toHome; openElo(); return; }
   const top = t.tags[0], [w, d, l] = t.record, ph = Object.entries(t.phases).filter(([, p]) => p.acc != null), weak = ph.length > 1 ? ph.reduce((a, b) => (b[1].acc < a[1].acc ? b : a))[0] : '';
   const spot = s => `<button data-game="${h(s.rec.id)}" data-at="${s.i + 1}">vs ${h((s.rec.me === 'w' ? s.rec.headers.Black : s.rec.headers.White) || 'opponent')}, move ${Math.floor((s.i + (s.rec.startFen.split(' ')[1] === 'b' ? 1 : 0)) / 2) + +s.rec.startFen.split(' ')[5]}</button>`;
   box.innerHTML = `<h2>Your trends</h2><p>${note ? `<b>${h(note)}</b> ` : ''}${n} game${n > 1 ? 's' : ''}, ${day(t.games[0].at)} to ${day(t.games[n - 1].at)}.${n < 10 ? ' With this few games, treat these as first hints.' : ''}</p>
     <div class="stats"><div class="score">Average accuracy<strong>${t.acc.toFixed(0)}%</strong><span>Grade ${letter(t.acc)}</span></div>
       <div class="score">Results<strong>${w}<small> won</small></strong><span>${d} drawn, ${l} lost</span></div>
       ${t.change != null ? `<div class="score">Recent form<strong>${t.change >= 0 ? '+' : '-'}${Math.abs(t.change).toFixed(1)}</strong><span>accuracy points, last ${t.half} games against the first ${t.half}</span></div>` : ''}</div>
+    <section id="elobox"></section>
     ${n > 1 ? '<section><h3>Accuracy, game by game</h3><div id="tgraph"><svg id="tsvg" role="img" aria-label="Your accuracy in each game, oldest to newest"></svg><div id="ttip" hidden></div></div></section>' : ''}
     <section><h3>What costs you the most</h3>${top ? `<div class="duo">${t.tags.slice(0, 4).map(x => `<div class="lesson"><h4>${LESSONS[x.tag][0]}</h4><p>${x.count} time${x.count > 1 ? 's' : ''}, in ${x.games} of ${n} games. ${LESSONS[x.tag][1]}</p><div class="chips">${x.spots.slice(0, 3).map(spot).join('')}</div></div>`).join('')}</div>` : '<p>No repeated errors found.</p>'}</section>
     <div class="duo"><section><h3>Accuracy by phase</h3>${ph.map(([p, x]) => `<div class="hb"><span>${cap(p)}</span><div><i style="width:${x.acc}%"></i></div><b>${x.acc.toFixed(0)}%</b></div>`).join('')}${weak ? `<p>Your ${weak} is the weakest part.</p>` : ''}</section>
     <section><h3>Openings</h3><div class="scroll"><table><thead><tr><th>Opening</th><th>Games</th><th>Score</th><th>Accuracy</th></tr></thead><tbody>${t.openings.slice(0, 10).map(o => `<tr><td>${h(o.name)} <span class="note">as ${SIDE[o.me]}</span></td><td>${o.n}</td><td>${o.decided ? Math.round(o.pts / o.decided * 100) + '%' : '-'}</td><td>${o.acc.toFixed(0)}%</td></tr>`).join('')}</tbody></table></div></section></div>
     ${unsided ? `<p class="note">${unsided} saved game${unsided > 1 ? 's are' : ' is'} left out because no color was chosen. Open the game and set "Give advice for" to include it.</p>` : ''}`;
+  openElo();
   if (n > 1) { drawTrendLine(); trendSize.disconnect(); trendSize.observe($('tgraph')); }
 }
 const trendSize = new ResizeObserver(() => { if (view === 'trends' && $('tsvg')) drawTrendLine(); });
