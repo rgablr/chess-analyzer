@@ -46,7 +46,7 @@ fieldset{border:0;padding:0;margin:0}legend{padding:0;font-size:14px;color:var(-
 .badge svg{display:block;width:100%;height:100%;fill:currentColor}
 .sq .badge{position:absolute;width:max(36%,18px);height:max(36%,18px);right:-7%;top:-7%;z-index:4}.sq.edge .badge{right:1%;top:1%}
 #promo{position:absolute;inset:0;z-index:10;background:#231a1499;display:flex;align-items:center;justify-content:center;gap:8px}#promo button{width:19%;aspect-ratio:1;padding:0;background-color:#ecd8b8;background-size:100%}
-.player{display:flex;justify-content:space-between;gap:10px;padding:5px 0 5px 34px;min-height:34px;font-weight:600}.player span:last-child{color:var(--soft);font-weight:400}
+.player{display:flex;justify-content:space-between;gap:10px;padding:5px 0 5px 34px;min-height:34px;font-weight:600}.player{align-items:center}.player span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.clock{flex:none;padding:0 10px;border-radius:5px;background:var(--panel);color:var(--soft);font-size:17px;line-height:26px;font-variant-numeric:tabular-nums}.clock.on{background:var(--ink);color:var(--bg)}.clock.low{background:light-dark(#fbdcd8,#5a211c);color:light-dark(#a3221d,#ffb4ab)}.clock.low.on{background:#c62f26;color:#fff}
 #controls{display:flex;gap:5px;padding:4px 0 0 34px}#controls button{flex:1;padding:6px 4px}#controls button{white-space:nowrap}#controls button{min-width:auto;padding-inline:3px;font-size:15px}#controls #btn-bad{min-width:88px}#controls #speed{flex:0 0 80px;padding:6px 3px;font-size:15px;min-height:44px}#controls #btn-bad{flex:2.2}#controls #btn-play{flex:2}#controls [data-nav=first],#controls [data-nav=prev],#controls [data-nav=next],#controls [data-nav=last]{font-size:22px;line-height:1}
 #graph{position:relative;margin:12px 0 0 34px}#graphsvg{display:block;width:100%;height:92px;border-radius:4px;cursor:pointer;background:#4a3c30}
 #tip{position:absolute;bottom:98px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:4px 10px;border-radius:6px;font-size:14px;white-space:nowrap;pointer-events:none;z-index:5}
@@ -192,7 +192,7 @@ body.home main{grid-template-rows:auto minmax(0,1fr)}
   </section>
   <section id="trends" hidden></section>
 </main>
-<footer>Version 1.7.1 · Made by rgablr</footer>
+<footer>Version 1.8.0 · Made by rgablr</footer>
 <script type="text/plain" id="engine-js">/*!
  * Stockfish.js 19 (c) 2026, Chess.com, LLC
  * https://github.com/nmrugg/stockfish.js
@@ -3648,7 +3648,11 @@ function readGames(text) {
     const c = text[i], rest = text.slice(i, i + 400);
     let m;
     if (/\s/.test(c)) { i++; continue; }
-    if (c === '{') { const e = text.indexOf('}', i); i = e < 0 ? text.length : e + 1; continue; }
+    if (c === '{') {
+      const e = text.indexOf('}', i), end = e < 0 ? text.length : e + 1, k = /\[%clk\s+(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s*\]/.exec(text.slice(i, end)), last = g.tokens.at(-1);
+      if (k && last) last.clk ??= +(k[1] || 0) * 3600 + +k[2] * 60 + +k[3]; // seconds the mover had left
+      i = end; continue;
+    }
     if (c === ';' || (c === '%' && (i === 0 || text[i - 1] === '\n'))) { const e = text.indexOf('\n', i); i = e < 0 ? text.length : e; continue; }
     if (c === '(') {
       let d = 0;
@@ -3719,7 +3723,7 @@ function playGame(g) {
         : `${no} ${tok.raw} is not a legal move here.` + (alt.length ? ` Legal moves to ${dest}: ${alt.join(', ')}.` : ' Check the moves just before it for a typo.');
       break;
     }
-    moves.push({ san: m.san, lan: m.lan, color: m.color, piece: m.piece, captured: m.captured, promotion: m.promotion, from: m.from, to: m.to, before: m.before, after: m.after });
+    moves.push({ san: m.san, lan: m.lan, color: m.color, piece: m.piece, captured: m.captured, promotion: m.promotion, from: m.from, to: m.to, before: m.before, after: m.after, ...(Number.isFinite(tok.clk) ? { clk: tok.clk } : {}) });
   }
   return { moves, startFen, error, headers: g.headers, result: g.result || g.headers.Result || '' };
 }
@@ -3735,6 +3739,26 @@ function ending(game) {
   return { loser, how: /\btime\b/i.test(t) ? 'time' : /abandon/i.test(t) ? 'left' : 'resign' };
 }
 const endText = e => (e ? `${SIDE[e.loser]} ${{ resign: 'resigned', time: 'ran out of time', left: 'left the game' }[e.how]}.` : '');
+
+/* ---------- Clocks ---------- */
+const clksOf = moves => (moves.some(m => m.clk != null) ? moves.map(m => m.clk ?? null) : undefined);
+/* What `color`'s clock showed after `ply` moves: {left, low} in seconds, or null when the game has no usable clock.
+   Daily games ("1/86400") count days per move, so they have none. */
+function clockAt(game, ply, color) {
+  const tc = game?.headers?.TimeControl || '';
+  if (!game?.moves?.some(m => m.clk != null) || tc.includes('/')) return null;
+  const base = /^\d+(\+\d+)?$/.test(tc) ? parseInt(tc, 10) : null;
+  let left = base;
+  for (let i = Math.min(ply, game.moves.length) - 1; i >= 0; i--) if (game.moves[i].color === color && game.moves[i].clk != null) { left = game.moves[i].clk; break; }
+  const e = ply >= game.moves.length ? ending(game) : null; if (e?.how === 'time' && e.loser === color) left = 0;
+  return left == null ? null : { left, low: left < Math.max(10, (base || 0) * .1) };
+}
+function clockText(s) {
+  const two = n => String(n).padStart(2, '0'), H = Math.floor(s / 3600), M = Math.floor(s / 60) % 60;
+  if (s > 0 && s < 20) return `0:${(Math.floor(s * 10) / 10).toFixed(1).padStart(4, '0')}`; // tenths matter here
+  return (H ? `${H}:${two(M)}` : M) + ':' + two(Math.floor(s % 60));
+}
+const clkTag = s => `[%clk ${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(+(s % 60).toFixed(1)).replace(/^(\d)(\.|$)/, '0$1$2')}]`;
 
 /* ---------- Scores ---------- */
 /* A line is {cp|mate, pv:[lan]} from the side to move. */
@@ -4174,7 +4198,7 @@ function samePasted(rec, off) {
   return rec.lans.length === off.lans.length ? 'same' : rec.lans.length >= 8 ? 'part' : '';
 }
 /* Chess.com's details replace the pasted ones. The moves are identical, so the analysis stays valid. */
-const overwrite = (rec, off) => ({ ...rec, headers: { ...off.headers }, result: off.result, cut: false, src: 'chess.com' });
+const overwrite = (rec, off) => ({ ...rec, headers: { ...off.headers }, result: off.result, cut: false, src: 'chess.com', clks: off.clks || rec.clks });
 
 /* ---------- Export ---------- */
 function annotatedPgn(game) {
@@ -4185,7 +4209,7 @@ function annotatedPgn(game) {
     const r = game.review[i], n = game.notes[i], e = game.evals[i + 1].lines[0];
     s += `${moveNo(m)} ${m.san}` + (GRADES[r.grade].nag ? ` $${GRADES[r.grade].nag}` : '');
     const ev = e.mate === 0 ? '' : `[%eval ${showScore(e, other(m.color)).replace('M', '#').replace('+', '')}] `;
-    s += ` { ${ev}${GRADES[r.grade].name}.${BAD.has(r.grade) ? ' ' + n.text.join(' ') : ''} } `;
+    s += ` { ${ev}${m.clk != null ? clkTag(m.clk) + ' ' : ''}${GRADES[r.grade].name}.${BAD.has(r.grade) ? ' ' + n.text.join(' ') : ''} } `;
     if (BAD.has(r.grade) && n.bestLine) s += `( ${n.bestLine} ) `;
   });
   return s + h.Result + '\n';
@@ -4425,8 +4449,10 @@ function drawEval() {
   $('evalbar').setAttribute('aria-label', l ? `Evaluation ${showScore(l, t)}` : 'No evaluation');
 }
 function drawPlayers() {
-  const src = runner ? runner.game : view === 'game' ? G : parsed, H = src?.headers || {};
-  const tag = c => { const n = H[c === 'w' ? 'White' : 'Black'], el = H[c === 'w' ? 'WhiteElo' : 'BlackElo']; return `<span>${h(n && n !== '?' ? n : SIDE[c])}${el && el !== '?' ? ` (${h(el)})` : ''}</span><span>${view === 'game' ? 'Accuracy ' + fmt(G.acc[c].all) : ''}</span>`; };
+  const src = runner ? runner.game : view === 'game' ? G : parsed, H = src?.headers || {}, at = runner ? runner.at : view === 'game' ? ply : src?.moves.length || 0;
+  const turn = (at ? src.moves[at - 1].after : src?.startFen || DEFAULT_FEN).split(' ')[1];
+  const clock = c => { const k = clockAt(src, at, c); return k ? `<span class="clock${turn === c ? ' on' : ''}${k.low ? ' low' : ''}" role="timer" aria-live="off" aria-label="${SIDE[c]}'s clock" title="Time left">${clockText(k.left)}</span>` : ''; };
+  const tag = c => { const n = H[c === 'w' ? 'White' : 'Black'], el = H[c === 'w' ? 'WhiteElo' : 'BlackElo']; return `<span>${h(n && n !== '?' ? n : SIDE[c])}${el && el !== '?' ? ` (${h(el)})` : ''}</span>${clock(c)}`; };
   $('p-top').innerHTML = tag(flip ? 'w' : 'b'); $('p-bot').innerHTML = tag(flip ? 'b' : 'w');
 }
 const fmt = a => (a == null ? '–' : a.toFixed(0) + '%');
@@ -4818,7 +4844,7 @@ $('btn-export').onclick = () => {
 
 /* ---------- Saved analyses (kept in this browser only) ---------- */
 function save() {
-  const rec = { id: G.id, me: G.me, headers: G.headers, result: G.result, src: G.src, cut: G.cut, startFen: G.startFen, lans: G.moves.map(m => m.lan), evals: G.evals, acc: [G.acc.w.all, G.acc.b.all], opening: G.opening, sum: summarize(G.moves, G.review, G.notes, G.acc) };
+  const rec = { id: G.id, me: G.me, headers: G.headers, result: G.result, src: G.src, cut: G.cut, startFen: G.startFen, lans: G.moves.map(m => m.lan), clks: clksOf(G.moves), evals: G.evals, acc: [G.acc.w.all, G.acc.b.all], opening: G.opening, sum: summarize(G.moves, G.review, G.notes, G.acc) };
   /* Chess.com's version of a game also replaces a pasted copy of it. */
   keep([rec, ...store.get('games', []).filter(x => x.id !== G.id && gameKey(x) !== gameKey(rec) && !(rec.src === 'chess.com' && samePasted(x, rec)))]);
 }
@@ -4835,17 +4861,25 @@ function mineToSee(g) {
 /* Swaps pasted games for Chess.com's version once it shows up. Returns nothing; saves only if something changed. */
 function adopt(list) {
   let all = store.get('games', []), changed = false;
-  if (!all.some(g => g.src === 'pgn' || (!g.src && !linkNo(g.headers)))) return;
+  const timeless = new Map(all.filter(g => !g.clks && g.src !== 'pgn' && linkNo(g.headers)).map(g => [linkNo(g.headers), g])); // saved before clocks were kept
+  if (!timeless.size && !all.some(g => g.src === 'pgn' || (!g.src && !linkNo(g.headers)))) return;
   for (const g of c960(list)) {
+    const old0 = timeless.get(gameNo(g.url || pgnTag(g.pgn, 'Link')));
+    if (old0 && g.pgn.includes('[%clk')) {
+      const ms = playGame(readGames(g.pgn)[0]).moves.slice(0, old0.lans.length); if (ms.length !== old0.lans.length || !ms.every((m, i) => m.lan === old0.lans[i])) continue;
+      old0.clks = clksOf(ms); changed = true;
+      if (G?.id === old0.id) { G.moves.forEach((m, i) => { if (ms[i].clk != null) m.clk = ms[i].clk; }); G.headers.TimeControl ??= pgnTag(g.pgn, 'TimeControl'); if (view === 'game') drawPlayers(); }
+      continue;
+    }
     const w = pgnTag(g.pgn, 'White').toLowerCase(), b = pgnTag(g.pgn, 'Black').toLowerCase();
     if (!all.some(x => x.src !== 'chess.com' && (x.headers?.White || '').trim().toLowerCase() === w && (x.headers?.Black || '').trim().toLowerCase() === b)) continue;
     const p = playGame(readGames(g.pgn)[0]); if (p.error) continue;
-    const off = { headers: p.headers, result: p.result, lans: p.moves.map(m => m.lan) }, i = all.findIndex(x => samePasted(x, off) === 'same'); if (i < 0) continue;
+    const off = { headers: p.headers, result: p.result, lans: p.moves.map(m => m.lan), clks: clksOf(p.moves) }, i = all.findIndex(x => samePasted(x, off) === 'same'); if (i < 0) continue;
     const no = linkNo(off.headers), dup = no && all.some((x, k) => k !== i && x.src !== 'pgn' && linkNo(x.headers) === no), old = all[i];
     changed = true;
     if (dup) { all = all.filter((_, k) => k !== i); continue; }
     all[i] = overwrite(old, off);
-    if (G?.id === old.id) { G.headers = off.headers; G.result = off.result; G.cut = false; G.src = 'chess.com'; if (view === 'game' && !drill) { drawReport(); draw(); } }
+    if (G?.id === old.id) { G.headers = off.headers; G.result = off.result; G.cut = false; G.src = 'chess.com'; G.moves.forEach((m, i) => { if (off.clks?.[i] != null) m.clk = off.clks[i]; }); if (view === 'game' && !drill) { drawReport(); draw(); } }
   }
   if (changed) { keep(all); if (view === 'home') drawSaved(); }
 }
@@ -4863,12 +4897,21 @@ $('saved').onclick = e => {
 };
 const day = t => new Date(t).toLocaleDateString();
 function unpack(g) {
-  const p = playGame({ headers: { ...g.headers, ...(g.startFen !== DEFAULT_FEN ? { FEN: g.startFen } : {}) }, tokens: g.lans.map(t => ({ raw: t, t })), result: g.result });
+  const p = playGame({ headers: { ...g.headers, ...(g.startFen !== DEFAULT_FEN ? { FEN: g.startFen } : {}) }, tokens: g.lans.map((t, i) => ({ raw: t, t, clk: g.clks?.[i] ?? undefined })), result: g.result });
   return { ...p, evals: g.evals, me: g.me, id: g.id, cut: g.cut, src: g.src };
+}
+/* A game saved before clocks were kept: its month is asked for once, and `adopt` fills the times in. */
+const askedMonths = new Set();
+async function fetchClock(g) {
+  const H = g.headers || {}, d = /^(\d{4})\.(\d\d)/.exec(H.EndDate || H.UTCDate || H.Date || ''), who = [H.White, H.Black].find(n => n && sameName(n, user)) || H.White;
+  if (g.clks || !d || !who || !/chess\.com\//.test(H.Link || '') || (H.TimeControl || '').includes('/') || !navigator.onLine) return;
+  const url = `https://api.chess.com/pub/player/${encodeURIComponent(who.toLowerCase())}/games/${d[1]}/${d[2]}`; if (askedMonths.has(url)) return; askedMonths.add(url);
+  try { adopt((await ccGet(url)).games || []); } catch {}
 }
 function openSaved(id, at) {
   const g = store.get('games', []).find(x => x.id == id); if (!g) return;
   G = unpack(g); derive(); open(); if (at != null) go(at);
+  fetchClock(g);
 }
 
 /* ---------- Backup ---------- */
@@ -4885,7 +4928,7 @@ function checkRecord(g) {
   if (!g || !Array.isArray(g.lans) || !g.lans.length || !Array.isArray(g.evals) || g.evals.length !== g.lans.length + 1 || !Number.isFinite(g.id)) return null;
   const num = x => Number.isFinite(x), line = l => l && (num(l.cp) || num(l.mate)) && Array.isArray(l.pv) && l.pv.every(x => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(x));
   if (!g.evals.every(e => Array.isArray(e?.lines) && e.lines.length && e.lines.every(line))) return null;
-  const rec = { id: g.id, me: g.me === 'w' || g.me === 'b' ? g.me : null, headers: Object.fromEntries(Object.entries(g.headers || {}).map(([k, v]) => [k, String(v)])), result: String(g.result || ''), ...(g.src === 'pgn' || g.src === 'chess.com' ? { src: g.src } : {}), cut: !!g.cut, startFen: String(g.startFen), lans: g.lans.map(String), evals: g.evals };
+  const rec = { id: g.id, me: g.me === 'w' || g.me === 'b' ? g.me : null, headers: Object.fromEntries(Object.entries(g.headers || {}).map(([k, v]) => [k, String(v)])), result: String(g.result || ''), ...(g.src === 'pgn' || g.src === 'chess.com' ? { src: g.src } : {}), cut: !!g.cut, startFen: String(g.startFen), lans: g.lans.map(String), ...(Array.isArray(g.clks) && g.clks.length === g.lans.length ? { clks: g.clks.map(x => (num(x) && x >= 0 ? x : null)) } : {}), evals: g.evals };
   try { return unpack(rec).moves.length === rec.lans.length ? summed(rec) : null; } catch { return null; }
 }
 /* Fills in what can be recomputed (also for games saved before trends existed). */

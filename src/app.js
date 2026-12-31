@@ -232,8 +232,10 @@ function drawEval() {
   $('evalbar').setAttribute('aria-label', l ? `Evaluation ${showScore(l, t)}` : 'No evaluation');
 }
 function drawPlayers() {
-  const src = runner ? runner.game : view === 'game' ? G : parsed, H = src?.headers || {};
-  const tag = c => { const n = H[c === 'w' ? 'White' : 'Black'], el = H[c === 'w' ? 'WhiteElo' : 'BlackElo']; return `<span>${h(n && n !== '?' ? n : SIDE[c])}${el && el !== '?' ? ` (${h(el)})` : ''}</span><span>${view === 'game' ? 'Accuracy ' + fmt(G.acc[c].all) : ''}</span>`; };
+  const src = runner ? runner.game : view === 'game' ? G : parsed, H = src?.headers || {}, at = runner ? runner.at : view === 'game' ? ply : src?.moves.length || 0;
+  const turn = (at ? src.moves[at - 1].after : src?.startFen || DEFAULT_FEN).split(' ')[1];
+  const clock = c => { const k = clockAt(src, at, c); return k ? `<span class="clock${turn === c ? ' on' : ''}${k.low ? ' low' : ''}" role="timer" aria-live="off" aria-label="${SIDE[c]}'s clock" title="Time left">${clockText(k.left)}</span>` : ''; };
+  const tag = c => { const n = H[c === 'w' ? 'White' : 'Black'], el = H[c === 'w' ? 'WhiteElo' : 'BlackElo']; return `<span>${h(n && n !== '?' ? n : SIDE[c])}${el && el !== '?' ? ` (${h(el)})` : ''}</span>${clock(c)}`; };
   $('p-top').innerHTML = tag(flip ? 'w' : 'b'); $('p-bot').innerHTML = tag(flip ? 'b' : 'w');
 }
 const fmt = a => (a == null ? '–' : a.toFixed(0) + '%');
@@ -625,7 +627,7 @@ $('btn-export').onclick = () => {
 
 /* ---------- Saved analyses (kept in this browser only) ---------- */
 function save() {
-  const rec = { id: G.id, me: G.me, headers: G.headers, result: G.result, src: G.src, cut: G.cut, startFen: G.startFen, lans: G.moves.map(m => m.lan), evals: G.evals, acc: [G.acc.w.all, G.acc.b.all], opening: G.opening, sum: summarize(G.moves, G.review, G.notes, G.acc) };
+  const rec = { id: G.id, me: G.me, headers: G.headers, result: G.result, src: G.src, cut: G.cut, startFen: G.startFen, lans: G.moves.map(m => m.lan), clks: clksOf(G.moves), evals: G.evals, acc: [G.acc.w.all, G.acc.b.all], opening: G.opening, sum: summarize(G.moves, G.review, G.notes, G.acc) };
   /* Chess.com's version of a game also replaces a pasted copy of it. */
   keep([rec, ...store.get('games', []).filter(x => x.id !== G.id && gameKey(x) !== gameKey(rec) && !(rec.src === 'chess.com' && samePasted(x, rec)))]);
 }
@@ -642,17 +644,25 @@ function mineToSee(g) {
 /* Swaps pasted games for Chess.com's version once it shows up. Returns nothing; saves only if something changed. */
 function adopt(list) {
   let all = store.get('games', []), changed = false;
-  if (!all.some(g => g.src === 'pgn' || (!g.src && !linkNo(g.headers)))) return;
+  const timeless = new Map(all.filter(g => !g.clks && g.src !== 'pgn' && linkNo(g.headers)).map(g => [linkNo(g.headers), g])); // saved before clocks were kept
+  if (!timeless.size && !all.some(g => g.src === 'pgn' || (!g.src && !linkNo(g.headers)))) return;
   for (const g of c960(list)) {
+    const old0 = timeless.get(gameNo(g.url || pgnTag(g.pgn, 'Link')));
+    if (old0 && g.pgn.includes('[%clk')) {
+      const ms = playGame(readGames(g.pgn)[0]).moves.slice(0, old0.lans.length); if (ms.length !== old0.lans.length || !ms.every((m, i) => m.lan === old0.lans[i])) continue;
+      old0.clks = clksOf(ms); changed = true;
+      if (G?.id === old0.id) { G.moves.forEach((m, i) => { if (ms[i].clk != null) m.clk = ms[i].clk; }); G.headers.TimeControl ??= pgnTag(g.pgn, 'TimeControl'); if (view === 'game') drawPlayers(); }
+      continue;
+    }
     const w = pgnTag(g.pgn, 'White').toLowerCase(), b = pgnTag(g.pgn, 'Black').toLowerCase();
     if (!all.some(x => x.src !== 'chess.com' && (x.headers?.White || '').trim().toLowerCase() === w && (x.headers?.Black || '').trim().toLowerCase() === b)) continue;
     const p = playGame(readGames(g.pgn)[0]); if (p.error) continue;
-    const off = { headers: p.headers, result: p.result, lans: p.moves.map(m => m.lan) }, i = all.findIndex(x => samePasted(x, off) === 'same'); if (i < 0) continue;
+    const off = { headers: p.headers, result: p.result, lans: p.moves.map(m => m.lan), clks: clksOf(p.moves) }, i = all.findIndex(x => samePasted(x, off) === 'same'); if (i < 0) continue;
     const no = linkNo(off.headers), dup = no && all.some((x, k) => k !== i && x.src !== 'pgn' && linkNo(x.headers) === no), old = all[i];
     changed = true;
     if (dup) { all = all.filter((_, k) => k !== i); continue; }
     all[i] = overwrite(old, off);
-    if (G?.id === old.id) { G.headers = off.headers; G.result = off.result; G.cut = false; G.src = 'chess.com'; if (view === 'game' && !drill) { drawReport(); draw(); } }
+    if (G?.id === old.id) { G.headers = off.headers; G.result = off.result; G.cut = false; G.src = 'chess.com'; G.moves.forEach((m, i) => { if (off.clks?.[i] != null) m.clk = off.clks[i]; }); if (view === 'game' && !drill) { drawReport(); draw(); } }
   }
   if (changed) { keep(all); if (view === 'home') drawSaved(); }
 }
@@ -670,12 +680,21 @@ $('saved').onclick = e => {
 };
 const day = t => new Date(t).toLocaleDateString();
 function unpack(g) {
-  const p = playGame({ headers: { ...g.headers, ...(g.startFen !== DEFAULT_FEN ? { FEN: g.startFen } : {}) }, tokens: g.lans.map(t => ({ raw: t, t })), result: g.result });
+  const p = playGame({ headers: { ...g.headers, ...(g.startFen !== DEFAULT_FEN ? { FEN: g.startFen } : {}) }, tokens: g.lans.map((t, i) => ({ raw: t, t, clk: g.clks?.[i] ?? undefined })), result: g.result });
   return { ...p, evals: g.evals, me: g.me, id: g.id, cut: g.cut, src: g.src };
+}
+/* A game saved before clocks were kept: its month is asked for once, and `adopt` fills the times in. */
+const askedMonths = new Set();
+async function fetchClock(g) {
+  const H = g.headers || {}, d = /^(\d{4})\.(\d\d)/.exec(H.EndDate || H.UTCDate || H.Date || ''), who = [H.White, H.Black].find(n => n && sameName(n, user)) || H.White;
+  if (g.clks || !d || !who || !/chess\.com\//.test(H.Link || '') || (H.TimeControl || '').includes('/') || !navigator.onLine) return;
+  const url = `https://api.chess.com/pub/player/${encodeURIComponent(who.toLowerCase())}/games/${d[1]}/${d[2]}`; if (askedMonths.has(url)) return; askedMonths.add(url);
+  try { adopt((await ccGet(url)).games || []); } catch {}
 }
 function openSaved(id, at) {
   const g = store.get('games', []).find(x => x.id == id); if (!g) return;
   G = unpack(g); derive(); open(); if (at != null) go(at);
+  fetchClock(g);
 }
 
 /* ---------- Backup ---------- */
@@ -692,7 +711,7 @@ function checkRecord(g) {
   if (!g || !Array.isArray(g.lans) || !g.lans.length || !Array.isArray(g.evals) || g.evals.length !== g.lans.length + 1 || !Number.isFinite(g.id)) return null;
   const num = x => Number.isFinite(x), line = l => l && (num(l.cp) || num(l.mate)) && Array.isArray(l.pv) && l.pv.every(x => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(x));
   if (!g.evals.every(e => Array.isArray(e?.lines) && e.lines.length && e.lines.every(line))) return null;
-  const rec = { id: g.id, me: g.me === 'w' || g.me === 'b' ? g.me : null, headers: Object.fromEntries(Object.entries(g.headers || {}).map(([k, v]) => [k, String(v)])), result: String(g.result || ''), ...(g.src === 'pgn' || g.src === 'chess.com' ? { src: g.src } : {}), cut: !!g.cut, startFen: String(g.startFen), lans: g.lans.map(String), evals: g.evals };
+  const rec = { id: g.id, me: g.me === 'w' || g.me === 'b' ? g.me : null, headers: Object.fromEntries(Object.entries(g.headers || {}).map(([k, v]) => [k, String(v)])), result: String(g.result || ''), ...(g.src === 'pgn' || g.src === 'chess.com' ? { src: g.src } : {}), cut: !!g.cut, startFen: String(g.startFen), lans: g.lans.map(String), ...(Array.isArray(g.clks) && g.clks.length === g.lans.length ? { clks: g.clks.map(x => (num(x) && x >= 0 ? x : null)) } : {}), evals: g.evals };
   try { return unpack(rec).moves.length === rec.lans.length ? summed(rec) : null; } catch { return null; }
 }
 /* Fills in what can be recomputed (also for games saved before trends existed). */

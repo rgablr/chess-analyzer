@@ -1,7 +1,7 @@
 // Packs everything into one offline HTML file.  Run: node build.mjs
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-const VERSION = '1.7.1'; // shown at the bottom left of the app
+const VERSION = '1.8.0'; // shown at the bottom left of the app
 process.chdir(import.meta.dirname);
 const read = f => fs.readFileSync(f, 'utf8');
 const { Chess } = createRequire(import.meta.url)('./vendor/chess.js');

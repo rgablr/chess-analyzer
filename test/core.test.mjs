@@ -3,7 +3,7 @@ import test from 'node:test'; import assert from 'node:assert/strict';
 import fs from 'node:fs'; import { createRequire } from 'node:module';
 const { Chess } = createRequire(import.meta.url)('../vendor/chess.js');
 const src = fs.readFileSync(new URL('../src/core.js', import.meta.url), 'utf8');
-const C = new Function('Chess', src + ';return {readGames,playGame,winPct,material,reasons,gradeGame,explain,letter,showScore,isSacrifice,finalEval,exchange,ending,trends,drawbacks,samePasted,overwrite}')(Chess);
+const C = new Function('Chess', src + ';return {readGames,playGame,winPct,material,reasons,gradeGame,explain,letter,showScore,isSacrifice,finalEval,exchange,ending,trends,drawbacks,samePasted,overwrite,clockAt,clockText,clkTag,clksOf}')(Chess);
 const sans = t => { const g = C.readGames(t); const p = C.playGame(g[0]); return [p.moves.map(m => m.san).join(' '), p.error]; };
 const same = (t, want) => assert.deepEqual(sans(t), [want, '']);
 const R = 'e4 e5 Nf3 Nc6 Bb5 a6';
@@ -69,3 +69,13 @@ test('a pasted game is matched to the Chess.com copy', () => {
   assert.equal(C.samePasted(rec({ Link: 'https://www.chess.com/game/live/78' }), off), ''); assert.equal(C.samePasted(rec({}, lans, { src: 'chess.com' }), off), '');
   const o = C.overwrite(rec({}), off); assert.equal(o.headers.Link, off.headers.Link); assert.deepEqual(o.evals, [1]); assert.equal(o.src, 'chess.com');
 });
+test('clock times are read and shown per side', () => {
+  const g = (tc, t = '') => C.playGame(C.readGames(`[TimeControl "${tc}"]\n[Result "1-0"]\n${t}\n1. e4 {[%clk 0:09:58.3]} 1... e5 {[%eval 0.2] [%clk 0:09:57]} 2. Nf3 (2. f4 {[%clk 0:01:00]}) {[%clk 0:00:09.4]} 2... Nc6 {no clock} 1-0`)[0]);
+  const a = g('600'); assert.deepEqual(C.clksOf(a.moves), [598.3, 597, 9.4, null]);
+  assert.deepEqual([0, 1, 2, 3].map(p => C.clockAt(a, p, 'w').left), [600, 598.3, 598.3, 9.4]); assert.equal(C.clockAt(a, 4, 'b').left, 597); assert.equal(C.clockAt(a, 3, 'w').low, true); assert.equal(C.clockAt(a, 2, 'w').low, false);
+  assert.equal(C.clockAt(g('1/86400'), 2, 'w'), null); assert.equal(C.clockAt(play2('1. e4 e5'), 1, 'w'), null); assert.equal(C.clockAt(g('?'), 0, 'w'), null);
+  const t = g('600', '[Termination "A won on time"]'); assert.equal(C.clockAt(t, 4, 'b').left, 0); assert.equal(C.clockAt(t, 3, 'b').left, 597);
+  assert.deepEqual([0, 9.46, 19.99, 20, 59.9, 60, 598.3, 3600, 5405].map(C.clockText), ['0:00', '0:09.4', '0:19.9', '0:20', '0:59', '1:00', '9:58', '1:00:00', '1:30:05']);
+  assert.deepEqual([598.3, 9.4, 3605, 60].map(C.clkTag), ['[%clk 0:09:58.3]', '[%clk 0:00:09.4]', '[%clk 1:00:05]', '[%clk 0:01:00]']);
+});
+const play2 = t => C.playGame(C.readGames(t)[0]);

@@ -54,7 +54,11 @@ function readGames(text) {
     const c = text[i], rest = text.slice(i, i + 400);
     let m;
     if (/\s/.test(c)) { i++; continue; }
-    if (c === '{') { const e = text.indexOf('}', i); i = e < 0 ? text.length : e + 1; continue; }
+    if (c === '{') {
+      const e = text.indexOf('}', i), end = e < 0 ? text.length : e + 1, k = /\[%clk\s+(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s*\]/.exec(text.slice(i, end)), last = g.tokens.at(-1);
+      if (k && last) last.clk ??= +(k[1] || 0) * 3600 + +k[2] * 60 + +k[3]; // seconds the mover had left
+      i = end; continue;
+    }
     if (c === ';' || (c === '%' && (i === 0 || text[i - 1] === '\n'))) { const e = text.indexOf('\n', i); i = e < 0 ? text.length : e; continue; }
     if (c === '(') {
       let d = 0;
@@ -125,7 +129,7 @@ function playGame(g) {
         : `${no} ${tok.raw} is not a legal move here.` + (alt.length ? ` Legal moves to ${dest}: ${alt.join(', ')}.` : ' Check the moves just before it for a typo.');
       break;
     }
-    moves.push({ san: m.san, lan: m.lan, color: m.color, piece: m.piece, captured: m.captured, promotion: m.promotion, from: m.from, to: m.to, before: m.before, after: m.after });
+    moves.push({ san: m.san, lan: m.lan, color: m.color, piece: m.piece, captured: m.captured, promotion: m.promotion, from: m.from, to: m.to, before: m.before, after: m.after, ...(Number.isFinite(tok.clk) ? { clk: tok.clk } : {}) });
   }
   return { moves, startFen, error, headers: g.headers, result: g.result || g.headers.Result || '' };
 }
@@ -141,6 +145,26 @@ function ending(game) {
   return { loser, how: /\btime\b/i.test(t) ? 'time' : /abandon/i.test(t) ? 'left' : 'resign' };
 }
 const endText = e => (e ? `${SIDE[e.loser]} ${{ resign: 'resigned', time: 'ran out of time', left: 'left the game' }[e.how]}.` : '');
+
+/* ---------- Clocks ---------- */
+const clksOf = moves => (moves.some(m => m.clk != null) ? moves.map(m => m.clk ?? null) : undefined);
+/* What `color`'s clock showed after `ply` moves: {left, low} in seconds, or null when the game has no usable clock.
+   Daily games ("1/86400") count days per move, so they have none. */
+function clockAt(game, ply, color) {
+  const tc = game?.headers?.TimeControl || '';
+  if (!game?.moves?.some(m => m.clk != null) || tc.includes('/')) return null;
+  const base = /^\d+(\+\d+)?$/.test(tc) ? parseInt(tc, 10) : null;
+  let left = base;
+  for (let i = Math.min(ply, game.moves.length) - 1; i >= 0; i--) if (game.moves[i].color === color && game.moves[i].clk != null) { left = game.moves[i].clk; break; }
+  const e = ply >= game.moves.length ? ending(game) : null; if (e?.how === 'time' && e.loser === color) left = 0;
+  return left == null ? null : { left, low: left < Math.max(10, (base || 0) * .1) };
+}
+function clockText(s) {
+  const two = n => String(n).padStart(2, '0'), H = Math.floor(s / 3600), M = Math.floor(s / 60) % 60;
+  if (s > 0 && s < 20) return `0:${(Math.floor(s * 10) / 10).toFixed(1).padStart(4, '0')}`; // tenths matter here
+  return (H ? `${H}:${two(M)}` : M) + ':' + two(Math.floor(s % 60));
+}
+const clkTag = s => `[%clk ${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(+(s % 60).toFixed(1)).replace(/^(\d)(\.|$)/, '0$1$2')}]`;
 
 /* ---------- Scores ---------- */
 /* A line is {cp|mate, pv:[lan]} from the side to move. */
@@ -580,7 +604,7 @@ function samePasted(rec, off) {
   return rec.lans.length === off.lans.length ? 'same' : rec.lans.length >= 8 ? 'part' : '';
 }
 /* Chess.com's details replace the pasted ones. The moves are identical, so the analysis stays valid. */
-const overwrite = (rec, off) => ({ ...rec, headers: { ...off.headers }, result: off.result, cut: false, src: 'chess.com' });
+const overwrite = (rec, off) => ({ ...rec, headers: { ...off.headers }, result: off.result, cut: false, src: 'chess.com', clks: off.clks || rec.clks });
 
 /* ---------- Export ---------- */
 function annotatedPgn(game) {
@@ -591,7 +615,7 @@ function annotatedPgn(game) {
     const r = game.review[i], n = game.notes[i], e = game.evals[i + 1].lines[0];
     s += `${moveNo(m)} ${m.san}` + (GRADES[r.grade].nag ? ` $${GRADES[r.grade].nag}` : '');
     const ev = e.mate === 0 ? '' : `[%eval ${showScore(e, other(m.color)).replace('M', '#').replace('+', '')}] `;
-    s += ` { ${ev}${GRADES[r.grade].name}.${BAD.has(r.grade) ? ' ' + n.text.join(' ') : ''} } `;
+    s += ` { ${ev}${m.clk != null ? clkTag(m.clk) + ' ' : ''}${GRADES[r.grade].name}.${BAD.has(r.grade) ? ' ' + n.text.join(' ') : ''} } `;
     if (BAD.has(r.grade) && n.bestLine) s += `( ${n.bestLine} ) `;
   });
   return s + h.Result + '\n';
