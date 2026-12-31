@@ -3,7 +3,7 @@ import test from 'node:test'; import assert from 'node:assert/strict';
 import fs from 'node:fs'; import { createRequire } from 'node:module';
 const { Chess } = createRequire(import.meta.url)('../vendor/chess.js');
 const src = fs.readFileSync(new URL('../src/core.js', import.meta.url), 'utf8');
-const C = new Function('Chess', src + ';return {readGames,playGame,winPct,material,reasons,gradeGame,explain,letter,showScore,isSacrifice,finalEval,exchange,ending,trends,drawbacks,samePasted,overwrite,clockAt,clockText,clkTag,clksOf}')(Chess);
+const C = new Function('Chess', src + ';return {readGames,playGame,winPct,material,reasons,gradeGame,explain,letter,showScore,isSacrifice,sacrificed,finalEval,exchange,ending,trends,drawbacks,samePasted,overwrite,clockAt,clockText,clkTag,clksOf}')(Chess);
 const sans = t => { const g = C.readGames(t); const p = C.playGame(g[0]); return [p.moves.map(m => m.san).join(' '), p.error]; };
 const same = (t, want) => assert.deepEqual(sans(t), [want, '']);
 const R = 'e4 e5 Nf3 Nc6 Bb5 a6';
@@ -79,3 +79,24 @@ test('clock times are read and shown per side', () => {
   assert.deepEqual([598.3, 9.4, 3605, 60].map(C.clkTag), ['[%clk 0:09:58.3]', '[%clk 0:00:09.4]', '[%clk 1:00:05]', '[%clk 0:01:00]']);
 });
 const play2 = t => C.playGame(C.readGames(t)[0]);
+/* One position, one move, with made-up engine output around it. */
+const one = (fen, san, lines, after) => { const m = new Chess(fen).move(san); lines[0].pv[0] ||= m.lan; const ev = [{ lines }, { lines: after }]; const r = C.gradeGame([m], ev, {}); return [r[0].grade, you => C.explain([m], ev, r, 0, you).text.join(' '), m]; };
+test('brilliant: a piece left under attack on purpose counts, one that was lost anyway does not', () => {
+  const fork = 'r3kbnr/1p1q2pp/p1np1pb1/1BpN4/4P1P1/P4N1P/1PP2P2/R1BQK2R w KQkq - 0 12';
+  const [g, text, m] = one(fork, 'Nb6', [{ cp: 430, pv: [] }, { cp: 210, pv: ['b5c4'] }], [{ cp: -445, pv: ['d7e7', 'b5c6', 'b7c6', 'b6a8'] }, { cp: -463, pv: ['a6b5', 'b6d7'] }]);
+  assert.equal(g, 'brilliant'); assert.equal(C.sacrificed(m).square, 'b5');
+  assert.match(text('w'), /^You leave the bishop on b5 to be taken, and it works\. If Black takes with axb5, Nxd7 follows/); assert.match(text('b'), /^White leaves the bishop on b5/);
+  assert.equal(one(fork, 'Nb6', [{ cp: 430, pv: [] }, { cp: 420, pv: ['b5c4'] }], [{ cp: -445, pv: ['d7e7', 'b5c6'] }])[0], 'best'); // others just as good
+  assert.equal(C.sacrificed(new Chess('2r2rk1/1p4pp/p2p2n1/3N1B2/3q4/6Q1/PPP3PP/R4RK1 w - - 0 21').move('Kh1')), null); // stepping out of check
+  assert.equal(C.sacrificed(new Chess('8/1PK5/8/2k5/1r6/8/8/8 w - - 0 58').move('b8=Q')), null); // a pawn, not a queen
+  const trade = new Chess('r2qr1k1/ppp2ppp/4Bn2/2n5/8/1PB2Q2/P1PP1PPP/R3K1NR w KQ - 1 11');
+  assert.equal(C.sacrificed(trade.move('Ne2')), null);
+});
+test('great: a clear margin, but not for taking a free piece, taking back, or having hardly any choice', () => {
+  const fen = '1r1q1rk1/pp1n1pbp/n2p2p1/2pPp3/2P1PP2/P1N1B3/1P2B1PP/2RQ1RK1 w - - 1 15', after = [{ cp: -285, pv: [] }];
+  const [g, text] = one(fen, 'f5', [{ cp: 285, pv: [] }, { cp: 110, pv: ['g2g3'] }], after); assert.equal(g, 'great'); assert.match(text('w'), /^You found the strongest move by a wide margin\. The next best, g3, would have left you with a 60% winning chance instead of 74%\./);
+  assert.match(one(fen, 'f5', [{ cp: 60, pv: [] }, { cp: -110, pv: ['g2g3'] }], [{ cp: -60, pv: [] }])[1]('b'), /^The one move that works\. The next best, g3, would have left White with/);
+  assert.equal(one(fen, 'f5', [{ cp: 285, pv: [] }, { cp: 170, pv: ['g2g3'] }], after)[0], 'best');
+  assert.equal(one('4k3/8/8/3q4/8/2N5/8/4K3 w - - 0 1', 'Nxd5', [{ cp: 600, pv: [] }, { cp: -500, pv: ['c3e2'] }], [{ cp: -600, pv: [] }])[0], 'best');
+  assert.equal(one('4k3/8/8/8/8/8/1r6/6K1 w - - 0 1', 'Kf1', [{ cp: 0, pv: [] }, { cp: -500, pv: ['g1h1'] }], [{ cp: 0, pv: [] }])[0], 'best');
+});

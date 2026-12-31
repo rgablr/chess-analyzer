@@ -37,6 +37,7 @@ const GRADES = {
 };
 const BAD = new Set(['inaccuracy', 'miss', 'mistake', 'blunder']);
 const SERIOUS = new Set(['miss', 'mistake', 'blunder']);
+const PRAISE = new Set(['great', 'brilliant']);
 
 /* ---------- Reading notation ---------- */
 
@@ -371,12 +372,27 @@ function phaseOf(fen, ply) {
 }
 
 /* ---------- Grading ---------- */
-function isSacrifice(m) {
-  const a = new Chess(m.after), b = new Chess(m.before), them = other(m.color);
+/* The piece a move gives up, or null: one put where it can be taken, or one left under attack that could have been saved. */
+function sacrificed(m) {
+  const a = new Chess(m.after), b = new Chess(m.before), me = m.color, them = other(me), got = m.captured ? VAL[m.captured] : 0;
   const legal = new Set(a.moves({ verbose: true }).filter(x => x.captured).map(x => x.to));
-  const before = new Set(hanging(b, m.color).map(p => p.square));
-  return hanging(a, m.color).some(p => p.type !== 'p' && legal.has(p.square) && (p.square === m.to || !before.has(p.square))
-    && exchange(a, p.square, them) - (m.captured ? VAL[m.captured] : 0) >= 2);
+  const before = new Set(hanging(b, me).map(p => p.square));
+  const given = hanging(a, me).filter(p => p.type !== 'p' && !(m.promotion && p.square === m.to) /* only a pawn's worth */ && legal.has(p.square) && exchange(a, p.square, them) - got >= 2);
+  const saved = p => b.moves({ verbose: true }).some(x => { const c = new Chess(x.after), at = x.from === p.square ? x.to : p.square; return !hanging(c, me).some(q => q.square === at); });
+  const put = given.find(p => p.square === m.to); if (put) return put;
+  if (b.inCheck()) return null; // answering a check, not offering anything
+  const opened = given.find(p => !before.has(p.square)); if (opened) return opened;
+  const left = given.find(saved); return left ? { ...left, left: true } : null;
+}
+/* Leaving a piece under attack is easy to do without noticing, so it also has to be the best move, with the others clearly worse. */
+const isSacrifice = (m, isBest, gap) => { const p = sacrificed(m); return !!p && (!p.left || (isBest && gap >= 5)); };
+/* Great: the one good move, by a clear margin, and not one that plays itself. The margin of 12 was picked on real rated
+   games: down to 12 the extra moves still changed who was better, below that they were mostly wins getting bigger. */
+const GREAT_GAP = 12;
+function isGreat(m, last, legal, wBest, wNext) {
+  if (wBest < 40 || wBest - wNext < GREAT_GAP || legal <= 3 || m.san.endsWith('#')) return false;
+  if (m.captured && last?.captured && last.to === m.to) return false; // taking back
+  return !(m.captured && exchange(new Chess(m.before), m.to, m.color) >= 2); // taking something that was simply free
 }
 /* Not the engine's choice, but sound, and the opponent has exactly one good answer to find. */
 function isTricky(m, loss, after) {
@@ -396,7 +412,6 @@ function gradeGame(moves, evals, book) {
     const name = book[bookKey(m.after)];
     inBook = inBook && name !== undefined;
     const prev = out[i - 1], legal = new Chess(m.before).moves().length;
-    const recapture = m.captured && moves[i - 1]?.captured && moves[i - 1].to === m.to;
     let g;
     if (inBook && loss < 10) g = 'book';
     else if (legal === 1) g = 'forced';
@@ -404,8 +419,8 @@ function gradeGame(moves, evals, book) {
     else if (loss >= 20) g = 'blunder';
     else if (loss >= 10) g = 'mistake';
     else if (loss >= 5) g = 'inaccuracy';
-    else if (loss < 2 && wAfter >= 50 && L[1] && winPct(L[1]) < 90 && isSacrifice(m)) g = 'brilliant';
-    else if (isBest && !m.san.endsWith('#') && L[1] && wBest - winPct(L[1]) >= 15 && wBest >= 40 && !recapture) g = 'great';
+    else if (loss < 2 && wAfter >= 50 && L[1] && winPct(L[1]) < 90 && isSacrifice(m, isBest, wBest - winPct(L[1]))) g = 'brilliant';
+    else if (isBest && L[1] && isGreat(m, moves[i - 1], legal, wBest, winPct(L[1]))) g = 'great';
     else if (isBest) g = 'best';
     else if (isTricky(m, loss, evals[i + 1])) g = 'tricky';
     else if (loss < 2) g = 'excellent';
@@ -425,8 +440,21 @@ function standing(w) { /* w = win % for the mover */
   return w >= 90 ? 'winning' : w >= 70 ? 'clearly better' : w >= 57 ? 'slightly better' : w > 43 ? 'about equal' : w > 30 ? 'slightly worse' : w > 10 ? 'clearly worse' : 'losing';
 }
 
+/* What was given up, and what the engine saw happening when it is taken. Says only what those lines show. */
+function praiseSacrifice(m, replies, r, you) {
+  const me = m.color, mine = you === me, p = sacrificed(m), Them = SIDE[other(me)], what = PNAME[p.type], own = mine ? 'you' : SIDE[me];
+  const open = `${mine ? 'You' : SIDE[me]} ${p.square === m.to ? `offer${mine ? '' : 's'} the ${what}` : `leave${mine ? '' : 's'} the ${what} on ${p.square} to be taken`}, and it works.`;
+  const take = replies.find(l => l.pv[0]?.slice(2, 4) === p.square);
+  const still = `${mine ? 'you are' : SIDE[me] + ' is'} ${standing(r.wAfter)}`;
+  if (!take) return `${open} ${replies.length > 1 ? `None of ${Them}'s best replies take it` : `${Them}'s best reply does not take it`}, and ${still}.`;
+  const line = material(m.after, take.pv, me), first = line.sans[0], after = 100 - winPct(take);
+  if (take.mate != null && take.mate < 0) return `${open} If ${Them} takes with ${first}, ${own} can force checkmate in ${-take.mate}.`;
+  const gain = line.net > 0 && line.won.length ? `, and ${own} come${mine ? '' : 's'} out ahead with ${gainText(line.won, line.lost)}` : '';
+  return `${open} If ${Them} takes with ${first}, ${line.sans[1] ? `${line.sans[1]} follows${gain}` : 'the attack goes on'}. ${mine ? 'You are' : SIDE[me] + ' is'} then ${standing(after)}.`;
+}
+
 /* Builds the coach's comment for move i. */
-function explain(moves, evals, review, i) {
+function explain(moves, evals, review, i, you) {
   const m = moves[i], r = review[i], me = m.color, them = other(me), Me = SIDE[me], Them = SIDE[them];
   const best = evals[i].lines[0], next = evals[i + 1].lines[0], prev = review[i - 1];
   const bestSan = best.pv.length ? material(m.before, best.pv.slice(0, 1), me).sans[0] : '';
@@ -443,8 +471,11 @@ function explain(moves, evals, review, i) {
     else if (r.grade === 'book') text.push('A known opening move.' + (because ? ' ' + because : ''));
     else if (r.grade === 'forced') text.push('The only legal move.');
     else {
-      if (r.grade === 'brilliant') text.push('A sacrifice that works: material is offered, but taking it does not solve the problems it creates.');
-      if (r.grade === 'great') text.push('The one move that holds everything together. The next best option is much weaker.');
+      if (r.grade === 'brilliant') text.push(praiseSacrifice(m, evals[i + 1].lines, r, you));
+      if (r.grade === 'great') {
+        const alt = evals[i].lines[1], san = material(m.before, alt.pv.slice(0, 1), me).sans[0], pct = x => Math.round(x) + '%';
+        text.push(`${you === me ? 'You found the' : 'The'} ${winPct(alt) < 50 ? 'one move that works' : 'strongest move by a wide margin'}. The next best, ${san}, would have left ${you === me ? 'you' : Me} with a ${pct(winPct(alt))} winning chance instead of ${pct(r.wBest)}.`);
+      }
       if (prev && SERIOUS.has(prev.grade) && r.isBest) text.push(`This makes the most of ${label(moves[i - 1])}.`);
       if (r.grade === 'tricky') text.push(`A trap: ${Them} has only one good answer, ${material(m.after, next.pv.slice(0, 1), me).sans[0]}. Anything else gives ${Me} the better game.`);
       if (because) text.push(because);

@@ -104,7 +104,7 @@ function finish(game, evals, me) {
 }
 function derive() {
   G.review = gradeGame(G.moves, G.evals, BOOK);
-  G.notes = G.moves.map((_, i) => explain(G.moves, G.evals, G.review, i));
+  G.notes = G.moves.map((_, i) => explain(G.moves, G.evals, G.review, i, G.me));
   G.acc = gameAccuracy(G.evals, G.review, G.moves);
   G.opening = openingName(G.moves, BOOK) || '';
 }
@@ -159,7 +159,10 @@ function drawBoard() {
 function slide(m, back) {
   const ms = runner ? Math.min(MOVE_MS, runner.step * .85) : tour && !tour.paused ? ({ fast: 180, ultra: 75 }[speed] || MOVE_MS) : MOVE_MS;
   const still = dragged; // always animated: Windows with "Animation effects" off reports reduced motion, and the slide is wanted there too
-  knock(back ? 'move' : /[+#]$/.test(m.san) ? 'check' : m.captured ? 'capture' : 'move', still ? 0 : ms * .8);
+  /* Your own great and brilliant moves get a flourish; with no side chosen, both players' do. */
+  const g = view === 'game' && !runner && !line && !drill && !back && G.moves[ply - 1] === m && (!G.me || G.me === m.color) ? G.review[ply - 1].grade : '', star = PRAISE.has(g) ? g : '';
+  knock(back ? 'move' : /[+#]$/.test(m.san) ? 'check' : m.captured ? 'capture' : 'move', still ? 0 : ms * .8, star);
+  if (star) cheer(m.to, still ? 0 : ms);
   if (still) return;
   const at = sq => document.querySelector(`[data-sq=${sq}]`), k = flip ? -1 : 1;
   const run = (from, to) => {
@@ -176,13 +179,21 @@ function slide(m, back) {
     g.className = `pc ghost ${other(m.color)}${m.captured}`; g.style.zIndex = 0;
     at(ep ? m.to[0] + m.from[1] : m.to)?.append(g); setTimeout(() => g.remove(), ms * .9);
   }
-  at(m.to)?.querySelector('.badge')?.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { duration: 160, delay: ms, fill: 'backwards' });
+  if (!star) at(m.to)?.querySelector('.badge')?.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { duration: 160, delay: ms, fill: 'backwards' });
+}
+
+/* The icon pops in larger, settles, and sends out one ring in its own color. */
+function cheer(sq, delay) {
+  const el = document.querySelector(`[data-sq=${sq}] .badge`); if (!el) return;
+  const c = getComputedStyle(el).backgroundColor, w = el.offsetWidth;
+  el.animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.6)', offset: .45 }, { transform: 'scale(.92)', offset: .75 }, { opacity: 1, transform: 'none' }], { duration: 420, delay, easing: 'ease-out', fill: 'backwards' });
+  el.animate([{ boxShadow: `0 0 0 0 ${c}` }, { boxShadow: `0 0 0 ${w * .9}px transparent` }], { duration: 600, delay: delay + 180, easing: 'ease-out' });
 }
 
 /* ---------- Sound: a wooden knock made on the spot, so there is no audio file ---------- */
 let audio = null, knockTimer = 0, soundOn = store.get('sound', true);
 /* Wood rings at a few unrelated pitches that die almost at once, the higher ones first, after a soft tap. */
-function synthKnock(ctx, t, kind) {
+function synthKnock(ctx, t, kind, star) {
   const hit = (at, pitch, loud) => {
     pitch *= .96 + Math.random() * .08; // no two knocks are quite the same
     for (const [ratio, level, decay] of [[1, .6, .05], [2.3, .36, .028], [3.9, .16, .015], [5.8, .07, .008]]) {
@@ -200,11 +211,14 @@ function synthKnock(ctx, t, kind) {
   if (kind === 'check') { hit(t, 640, .75); hit(t + .075, 930, .9); }
   else if (kind === 'capture') { hit(t, 930, .8); hit(t + .028, 640, .85); }
   else hit(t, 640, .85);
+  /* Then, a beat later, light taps climbing: two for a great move, three for a brilliant one. */
+  const up = { great: [960, 1280], brilliant: [960, 1280, 1600] }[star] || [];
+  up.forEach((f, i) => hit(t + (kind === 'check' ? .24 : .18) + i * .085, f, .6));
 }
-function knock(kind, delay) {
+function knock(kind, delay, star) {
   if (!soundOn) return;
   clearTimeout(knockTimer);
-  knockTimer = setTimeout(() => { try { audio ||= new AudioContext(); audio.resume(); synthKnock(audio, audio.currentTime + .005, kind); } catch {} }, delay);
+  knockTimer = setTimeout(() => { try { audio ||= new AudioContext(); audio.resume(); synthKnock(audio, audio.currentTime + .005, kind, star); } catch {} }, delay);
 }
 function drawSound() { $('btn-sound').textContent = soundOn ? 'Sound on' : 'Sound off'; $('btn-sound').setAttribute('aria-pressed', soundOn); }
 $('btn-sound').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); drawSound(); knock('move', 0); };
@@ -476,7 +490,7 @@ function drawReport() {
     <table><thead><tr><th></th><th>White</th><th>Black</th></tr></thead><tbody>${['opening', 'middlegame', 'endgame'].filter(p => G.acc.w.phases[p] != null || G.acc.b.phases[p] != null).map(p => `<tr><td>${cap(p)}</td><td>${fmt(G.acc.w.phases[p])}</td><td>${fmt(G.acc.b.phases[p])}</td></tr>`).join('')}</tbody></table>
     <label class="note">Give advice for <select id="mesel" style="width:auto"><option value="">both sides</option><option value="w">White</option><option value="b">Black</option></select></label>`;
   $('mesel').value = G.me || '';
-  $('mesel').onchange = e => { G.me = e.target.value || null; if (G.me) flip = G.me === 'b'; save(); drawReport(); draw(); };
+  $('mesel').onchange = e => { G.me = e.target.value || null; if (G.me) flip = G.me === 'b'; derive(); save(); drawReport(); draw(); };
   if (nd) $('drillbtn').onclick = startDrill;
 }
 
@@ -489,7 +503,7 @@ function drawGraph() {
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML = `<path d="M6 ${H}L${pts}L${W - 6} ${H}Z" fill="#f1e7da"/><line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="#9a8570" stroke-width="1"/>`
     + `<line x1="${X(ply)}" x2="${X(ply)}" y1="0" y2="${H}" stroke="#2f69ad" stroke-width="2"/>`
-    + G.review.map((r, i) => SERIOUS.has(r.grade) ? `<circle cx="${X(i + 1)}" cy="${Y(i + 1)}" r="4.5" fill="var(--${r.grade})" stroke="#fff" stroke-width="2"/>` : '').join('')
+    + G.review.map((r, i) => SERIOUS.has(r.grade) || PRAISE.has(r.grade) ? `<circle cx="${X(i + 1)}" cy="${Y(i + 1)}" r="4.5" fill="var(--${r.grade})" stroke="#fff" stroke-width="2"/>` : '').join('')
     + `<line id="cross" y1="0" y2="${H}" stroke="#9a8570" stroke-dasharray="3 3" visibility="hidden"/>`;
   svg.X = X;
 }
