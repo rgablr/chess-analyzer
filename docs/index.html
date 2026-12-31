@@ -44,7 +44,7 @@ fieldset{border:0;padding:0;margin:0}legend{padding:0;font-size:14px;color:var(-
 #arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
 .badge{display:inline-block;flex:none;width:26px;height:26px;border-radius:50%;color:#fff;vertical-align:middle;line-height:0}
 .badge svg{display:block;width:100%;height:100%;fill:currentColor}
-.sq .badge{position:absolute;right:-5px;top:-5px;z-index:4}.sq.edge .badge{right:1px;top:1px}
+.sq .badge{position:absolute;width:max(36%,18px);height:max(36%,18px);right:-7%;top:-7%;z-index:4}.sq.edge .badge{right:1%;top:1%}
 #promo{position:absolute;inset:0;z-index:10;background:#231a1499;display:flex;align-items:center;justify-content:center;gap:8px}#promo button{width:19%;aspect-ratio:1;padding:0;background-color:#ecd8b8;background-size:100%}
 .player{display:flex;justify-content:space-between;gap:10px;padding:5px 0 5px 34px;min-height:34px;font-weight:600}.player span:last-child{color:var(--soft);font-weight:400}
 #controls{display:flex;gap:5px;padding:4px 0 0 34px}#controls button{flex:1;padding:6px 4px}#controls button{white-space:nowrap}#controls button{min-width:auto;padding-inline:3px;font-size:15px}#controls #btn-bad{min-width:88px}#controls #speed{flex:0 0 80px;padding:6px 3px;font-size:15px;min-height:44px}#controls #btn-bad{flex:2.2}#controls #btn-play{flex:2}#controls [data-nav=first],#controls [data-nav=prev],#controls [data-nav=next],#controls [data-nav=last]{font-size:22px;line-height:1}
@@ -136,7 +136,7 @@ body.home main{grid-template-rows:auto minmax(0,1fr)}
       <button data-nav="next" aria-label="Next move" title="Next move (Right arrow)">›</button>
       <button data-nav="last" aria-label="Last move" title="Last move (Down arrow)">»</button>
       <button id="btn-play" class="primary" title="Play through the game (Space)">Play</button>
-      <select id="speed" aria-label="Play speed" title="Play speed"><option value="slow">Slow</option><option value="normal">Normal</option><option value="fast">Fast</option></select>
+      <select id="speed" aria-label="Play speed" title="Play speed"><option value="slow">Slow</option><option value="normal">Normal</option><option value="fast">Fast</option><option value="ultra">Ultra</option></select>
       <button data-nav="bad" id="btn-bad" title="Next error (N)">Next error</button>
       <button data-nav="flip" title="Flip board (F)">Flip</button>
     </div>
@@ -194,7 +194,7 @@ body.home main{grid-template-rows:auto minmax(0,1fr)}
   </section>
   <section id="trends" hidden></section>
 </main>
-<footer>Version 1.6.0 · Made by rgablr</footer>
+<footer>Version 1.7.0 · Made by rgablr</footer>
 <script type="text/plain" id="engine-js">/*!
  * Stockfish.js 19 (c) 2026, Chess.com, LLC
  * https://github.com/nmrugg/stockfish.js
@@ -4319,7 +4319,7 @@ const FLAG = e => `<svg class="flag" viewBox="0 0 24 24" role="img" aria-label="
   : '<path d="M8 6c3.500-1.600 6 1.600 10.500 0v7.500c-4.500 1.600-7-1.600-10.500 0z" fill="#fff"/><path d="M8 5v14.500" stroke="#fff" stroke-width="2" stroke-linecap="round"/>'}</svg>`;
 
 /* ---------- Board ---------- */
-const MOVE_MS = 240, SPEEDS = { slow: 3000, normal: 600, fast: 250 }; // time per move in Play; slow leaves time to read each note
+const MOVE_MS = 240, SPEEDS = { slow: 3000, normal: 600, fast: 250, ultra: 90 }; // time per move in Play; slow leaves time to read each note
 let speed = SPEEDS[store.get('speed', 'normal')] ? store.get('speed', 'normal') : 'normal';
 let prevFen = '', prevLast = null, lastHtml = '';
 function drawBoard() {
@@ -4350,7 +4350,7 @@ function drawBoard() {
   drawArrows(); drawEval(); drawPlayers();
 }
 function slide(m, back) {
-  const ms = runner ? Math.min(MOVE_MS, runner.step * .85) : tour && speed === 'fast' ? 180 : MOVE_MS;
+  const ms = runner ? Math.min(MOVE_MS, runner.step * .85) : tour && !tour.paused ? ({ fast: 180, ultra: 75 }[speed] || MOVE_MS) : MOVE_MS;
   const still = dragged || matchMedia('(prefers-reduced-motion:reduce)').matches;
   knock(back ? 'move' : /[+#]$/.test(m.san) ? 'check' : m.captured ? 'capture' : 'move', still ? 0 : ms * .8);
   if (still) return;
@@ -4369,7 +4369,7 @@ function slide(m, back) {
     g.className = `pc ghost ${other(m.color)}${m.captured}`; g.style.zIndex = 0;
     at(ep ? m.to[0] + m.from[1] : m.to)?.append(g); setTimeout(() => g.remove(), ms * .9);
   }
-  at(m.to)?.querySelector('.badge')?.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { duration: 160, delay: MOVE_MS, fill: 'backwards' });
+  at(m.to)?.querySelector('.badge')?.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { duration: 160, delay: ms, fill: 'backwards' });
 }
 
 /* ---------- Sound: a wooden knock made on the spot, so there is no audio file ---------- */
@@ -4508,9 +4508,9 @@ function togglePlay() {
   if (view !== 'game' || drill) return;
   if (tour && !tour.over) { if (tour.paused) return tourOn(); stopTour(); return draw(); }
   const from = line || ply < G.moves.length ? ply : 0;
-  tour = { paused: false }; go(from, true); drawPlay(); tour.timer = setTimeout(tourStep, 300);
+  tour = { paused: false }; go(from, true); drawPlay(); tour.timer = setTimeout(tourStep, Math.min(300, SPEEDS[speed]));
 }
-function tourOn() { const at = tour.at ?? ply; tour.paused = false; go(at, true); drawPlay(); tour.timer = setTimeout(tourStep, 200); }
+function tourOn() { const at = tour.at ?? ply; tour.paused = false; go(at, true); drawPlay(); tour.timer = setTimeout(tourStep, Math.min(200, SPEEDS[speed])); }
 function tourStep() {
   if (!tour) return;
   if (ply >= G.moves.length) return stopTour();
@@ -4749,7 +4749,7 @@ function choose(i) {
   if (!$('pgn').value.trim()) s.textContent = HELP;
   else if (!n) s.textContent = parsed?.error || 'No chess moves found in that text.';
   else if (parsed.error) s.textContent = `${parsed.error} You can fix it above, or analyze the ${n} moves before it.`.replace('the 1 moves', 'the 1 move');
-  else { const f = Math.ceil(n / 2), op = openingName(parsed.moves, BOOK); s.textContent = `Read ${f} move${f > 1 ? 's' : ''}${op ? ': ' + op.slice(4) : ''}.`; }
+  else { const f = Math.ceil(n / 2), op = openingName(parsed.moves, BOOK); s.textContent = `Read ${f} move${f > 1 ? 's' : ''}${op ? ': ' + op.slice(4) : ''}. Press Enter to analyze.`; }
   $('go').disabled = !n; $('go').textContent = parsed?.error && n ? 'Analyze up to the error' : 'Analyze game';
   if (n) { const me = whoAmI(parsed.headers); if (me) setRadio('me', me); }
   fillDetails(); flip = radio('me') === 'b'; drawBoard();
@@ -4777,6 +4777,13 @@ $('details').onchange = e => {
 };
 function whoAmI(H) { const u = user.toLowerCase(); return !u || !H ? '' : H.White?.toLowerCase() === u ? 'w' : H.Black?.toLowerCase() === u ? 'b' : ''; }
 $('pgn').oninput = readInput;
+/* Enter analyzes, from the game box or any detail box. Shift+Enter still makes a new line. */
+$('pastebox').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.target.matches('#pgn, #details input')) return;
+  e.preventDefault(); if (e.repeat || $('go').disabled) return;
+  e.target.blur(); // so a detail that was just typed is taken in first
+  $('go').click();
+});
 $('pick').onchange = e => choose(+e.target.value);
 $('seg-me').onchange = () => { flip = radio('me') === 'b'; drawBoard(); };
 $('seg-depth').onchange = () => store.set('depth', radio('depth'));

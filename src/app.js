@@ -124,7 +124,7 @@ const FLAG = e => `<svg class="flag" viewBox="0 0 24 24" role="img" aria-label="
   : '<path d="M8 6c3.500-1.600 6 1.600 10.500 0v7.500c-4.500 1.600-7-1.600-10.500 0z" fill="#fff"/><path d="M8 5v14.500" stroke="#fff" stroke-width="2" stroke-linecap="round"/>'}</svg>`;
 
 /* ---------- Board ---------- */
-const MOVE_MS = 240, SPEEDS = { slow: 3000, normal: 600, fast: 250 }; // time per move in Play; slow leaves time to read each note
+const MOVE_MS = 240, SPEEDS = { slow: 3000, normal: 600, fast: 250, ultra: 90 }; // time per move in Play; slow leaves time to read each note
 let speed = SPEEDS[store.get('speed', 'normal')] ? store.get('speed', 'normal') : 'normal';
 let prevFen = '', prevLast = null, lastHtml = '';
 function drawBoard() {
@@ -155,7 +155,7 @@ function drawBoard() {
   drawArrows(); drawEval(); drawPlayers();
 }
 function slide(m, back) {
-  const ms = runner ? Math.min(MOVE_MS, runner.step * .85) : tour && speed === 'fast' ? 180 : MOVE_MS;
+  const ms = runner ? Math.min(MOVE_MS, runner.step * .85) : tour && !tour.paused ? ({ fast: 180, ultra: 75 }[speed] || MOVE_MS) : MOVE_MS;
   const still = dragged || matchMedia('(prefers-reduced-motion:reduce)').matches;
   knock(back ? 'move' : /[+#]$/.test(m.san) ? 'check' : m.captured ? 'capture' : 'move', still ? 0 : ms * .8);
   if (still) return;
@@ -174,7 +174,7 @@ function slide(m, back) {
     g.className = `pc ghost ${other(m.color)}${m.captured}`; g.style.zIndex = 0;
     at(ep ? m.to[0] + m.from[1] : m.to)?.append(g); setTimeout(() => g.remove(), ms * .9);
   }
-  at(m.to)?.querySelector('.badge')?.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { duration: 160, delay: MOVE_MS, fill: 'backwards' });
+  at(m.to)?.querySelector('.badge')?.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { duration: 160, delay: ms, fill: 'backwards' });
 }
 
 /* ---------- Sound: a wooden knock made on the spot, so there is no audio file ---------- */
@@ -313,9 +313,9 @@ function togglePlay() {
   if (view !== 'game' || drill) return;
   if (tour && !tour.over) { if (tour.paused) return tourOn(); stopTour(); return draw(); }
   const from = line || ply < G.moves.length ? ply : 0;
-  tour = { paused: false }; go(from, true); drawPlay(); tour.timer = setTimeout(tourStep, 300);
+  tour = { paused: false }; go(from, true); drawPlay(); tour.timer = setTimeout(tourStep, Math.min(300, SPEEDS[speed]));
 }
-function tourOn() { const at = tour.at ?? ply; tour.paused = false; go(at, true); drawPlay(); tour.timer = setTimeout(tourStep, 200); }
+function tourOn() { const at = tour.at ?? ply; tour.paused = false; go(at, true); drawPlay(); tour.timer = setTimeout(tourStep, Math.min(200, SPEEDS[speed])); }
 function tourStep() {
   if (!tour) return;
   if (ply >= G.moves.length) return stopTour();
@@ -554,7 +554,7 @@ function choose(i) {
   if (!$('pgn').value.trim()) s.textContent = HELP;
   else if (!n) s.textContent = parsed?.error || 'No chess moves found in that text.';
   else if (parsed.error) s.textContent = `${parsed.error} You can fix it above, or analyze the ${n} moves before it.`.replace('the 1 moves', 'the 1 move');
-  else { const f = Math.ceil(n / 2), op = openingName(parsed.moves, BOOK); s.textContent = `Read ${f} move${f > 1 ? 's' : ''}${op ? ': ' + op.slice(4) : ''}.`; }
+  else { const f = Math.ceil(n / 2), op = openingName(parsed.moves, BOOK); s.textContent = `Read ${f} move${f > 1 ? 's' : ''}${op ? ': ' + op.slice(4) : ''}. Press Enter to analyze.`; }
   $('go').disabled = !n; $('go').textContent = parsed?.error && n ? 'Analyze up to the error' : 'Analyze game';
   if (n) { const me = whoAmI(parsed.headers); if (me) setRadio('me', me); }
   fillDetails(); flip = radio('me') === 'b'; drawBoard();
@@ -582,6 +582,13 @@ $('details').onchange = e => {
 };
 function whoAmI(H) { const u = user.toLowerCase(); return !u || !H ? '' : H.White?.toLowerCase() === u ? 'w' : H.Black?.toLowerCase() === u ? 'b' : ''; }
 $('pgn').oninput = readInput;
+/* Enter analyzes, from the game box or any detail box. Shift+Enter still makes a new line. */
+$('pastebox').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.target.matches('#pgn, #details input')) return;
+  e.preventDefault(); if (e.repeat || $('go').disabled) return;
+  e.target.blur(); // so a detail that was just typed is taken in first
+  $('go').click();
+});
 $('pick').onchange = e => choose(+e.target.value);
 $('seg-me').onchange = () => { flip = radio('me') === 'b'; drawBoard(); };
 $('seg-depth').onchange = () => store.set('depth', radio('depth'));

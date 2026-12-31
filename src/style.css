@@ -37,7 +37,7 @@ fieldset{border:0;padding:0;margin:0}legend{padding:0;font-size:14px;color:var(-
 #arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
 .badge{display:inline-block;flex:none;width:26px;height:26px;border-radius:50%;color:#fff;vertical-align:middle;line-height:0}
 .badge svg{display:block;width:100%;height:100%;fill:currentColor}
-.sq .badge{position:absolute;right:-5px;top:-5px;z-index:4}.sq.edge .badge{right:1px;top:1px}
+.sq .badge{position:absolute;width:max(36%,18px);height:max(36%,18px);right:-7%;top:-7%;z-index:4}.sq.edge .badge{right:1%;top:1%}
 #promo{position:absolute;inset:0;z-index:10;background:#231a1499;display:flex;align-items:center;justify-content:center;gap:8px}#promo button{width:19%;aspect-ratio:1;padding:0;background-color:#ecd8b8;background-size:100%}
 .player{display:flex;justify-content:space-between;gap:10px;padding:5px 0 5px 34px;min-height:34px;font-weight:600}.player span:last-child{color:var(--soft);font-weight:400}
 #controls{display:flex;gap:5px;padding:4px 0 0 34px}#controls button{flex:1;padding:6px 4px}#controls button{white-space:nowrap}#controls button{min-width:auto;padding-inline:3px;font-size:15px}#controls #btn-bad{min-width:88px}#controls #speed{flex:0 0 80px;padding:6px 3px;font-size:15px;min-height:44px}#controls #btn-bad{flex:2.2}#controls #btn-play{flex:2}#controls [data-nav=first],#controls [data-nav=prev],#controls [data-nav=next],#controls [data-nav=last]{font-size:22px;line-height:1}
