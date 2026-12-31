@@ -544,19 +544,21 @@ function drillAct(a) {
 }
 
 /* ---------- Playing a game: against the engine, or two people on one screen ---------- */
-/* The engine's own weakest setting still beats most beginners, so the first levels also play some moves at random. */
+/* The engine's own weakest setting still beats most beginners, so the first levels also play some moves at random.
+   Ratings are approximate, on Stockfish's own scale: 1500 to 2500 are its UCI_Elo setting, the first three were
+   measured with a few hundred quick games between neighboring levels, tied to its 1320 setting. */
 const LEVELS = [
-  { name: 'Beginner', about: 'Many mistakes', random: .4, skill: 0, depth: 1 },
-  { name: 'Easy', about: 'Frequent mistakes', random: .2, skill: 0, depth: 2 },
-  { name: 'Casual', about: 'Some mistakes', random: .07, skill: 1, depth: 4 },
-  { name: 'Medium', about: 'Plays sensibly', elo: 1500, depth: 12, ms: 400 },
-  { name: 'Hard', about: 'Strong club player', elo: 1950, depth: 16, ms: 600 },
-  { name: 'Expert', about: 'Rarely slips', elo: 2500, depth: 20, ms: 900 },
-  { name: 'Maximum', about: 'Full strength', depth: 40, ms: 1500 },
+  { name: 'Beginner', rating: '400', about: 'Many mistakes', random: .4, skill: 0, depth: 1 },
+  { name: 'Easy', rating: '700', about: 'Frequent mistakes', random: .2, skill: 0, depth: 2 },
+  { name: 'Casual', rating: '1150', about: 'Some mistakes', random: .07, skill: 1, depth: 4 },
+  { name: 'Medium', rating: '1500', about: 'Plays sensibly', elo: 1500, depth: 12, ms: 400 },
+  { name: 'Hard', rating: '1950', about: 'Strong club player', elo: 1950, depth: 16, ms: 600 },
+  { name: 'Expert', rating: '2500', about: 'Rarely slips', elo: 2500, depth: 20, ms: 900 },
+  { name: 'Maximum', rating: '3000+', about: 'Full strength', depth: 40, ms: 1500 },
 ];
 let P = null;    // {mode, level, me, headers, startFen, moves, result, over, how, turn}
 let foe = null, foeSeq = 0, matchTimer = 0;
-$('m-levels').innerHTML = LEVELS.map((l, i) => `<label><input type="radio" name="level" value="${i}"><span>${l.name}<small>${l.about}</small></span></label>`).join('');
+$('m-levels').innerHTML = LEVELS.map((l, i) => `<label><input type="radio" name="level" value="${i}"><span>${l.name} <b>${l.rating}</b><small>${l.about}</small></span></label>`).join('');
 function foeStop() { foeSeq++; foe?.quit(); foe = null; clearTimeout(matchTimer); }
 async function foeMove(level, moves) {
   const L = LEVELS[level], fen = moves.at(-1)?.after || DEFAULT_FEN, legal = new Chess(fen).moves({ verbose: true });
@@ -570,10 +572,11 @@ async function foeMove(level, moves) {
 }
 function matchStart(e) {
   e.preventDefault(); const mode = radio('mode'), level = +radio('level'), side = radio('side'), me = mode === 'local' ? null : side === 'r' ? 'wb'[Math.floor(Math.random() * 2)] : side;
-  const foeName = `Computer (${LEVELS[level].name})`, mine = user || 'You', d = new Date(), two = n => String(n).padStart(2, '0');
+  const foeName = `Computer, ${LEVELS[level].name}`, mine = user || 'You', d = new Date(), two = n => String(n).padStart(2, '0');
   store.set('play', { mode, level, side, turn: $('m-turn').checked, white: $('m-white').value.trim(), black: $('m-black').value.trim() });
   const [White, Black] = mode === 'local' ? [$('m-white').value.trim() || 'White', $('m-black').value.trim() || 'Black'] : me === 'w' ? [mine, foeName] : [foeName, mine];
   P = { mode, level, me, turn: mode === 'local' && $('m-turn').checked, startFen: DEFAULT_FEN, moves: [], result: '*', over: false, how: '', headers: { Event: mode === 'local' ? 'Two players' : 'Game against the computer', Date: `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`, White, Black } };
+  if (me) P.headers[me === 'w' ? 'BlackElo' : 'WhiteElo'] = LEVELS[level].rating;
   openMatch();
 }
 $('m-setup').onsubmit = matchStart;
@@ -623,7 +626,7 @@ function drawMatch() {
   const t = turnOf(curFen()), mine = P.mode === 'local' || t === P.me, name = c => P.headers[c === 'w' ? 'White' : 'Black'], check = new Chess(curFen()).isCheck();
   const win = P.result === '1-0' ? 'w' : P.result === '0-1' ? 'b' : null, side = c => (name(c) === SIDE[c] ? SIDE[c] : `${name(c)} (${SIDE[c]})`);
   const title = !P.over ? (P.mode === 'local' ? `${side(t)} to move` : mine ? 'Your move' : 'Computer is thinking…') : !win ? 'Draw' : P.mode === 'local' ? `${side(win)} wins` : win === P.me ? 'You win' : 'Computer wins';
-  $('m-status').innerHTML = `<h2>${h(title)}</h2><p>${P.over ? `The game ended ${h(P.how)}.` : check ? 'Check!' : P.mode === 'engine' ? `You have ${SIDE[P.me]}, against ${LEVELS[P.level].name}.` : ''}</p>`;
+  $('m-status').innerHTML = `<h2>${h(title)}</h2><p>${P.over ? `The game ended ${h(P.how)}.` : check ? 'Check!' : P.mode === 'engine' ? `You have ${SIDE[P.me]}, against ${LEVELS[P.level].name} (rated about ${LEVELS[P.level].rating}).` : ''}</p>`;
   const back = P.mode === 'local' ? P.moves.length : P.moves.some(m => m.color === P.me);
   $('m-acts').innerHTML = P.over ? `${P.moves.length ? '<button class="primary" data-m="analyze">Analyze this game</button>' : ''}<button data-m="again">Play again</button><button data-m="new">Change settings</button>`
     : `<button data-m="back"${back ? '' : ' disabled'}>Take back</button><button data-m="flip">Flip</button>${P.mode === 'local' ? '<button data-m="draw">Agree to a draw</button>' : ''}<button data-m="resign">Resign</button>`;
