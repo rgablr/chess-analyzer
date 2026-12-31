@@ -156,7 +156,7 @@ function drawBoard() {
 }
 function slide(m, back) {
   const ms = runner ? Math.min(MOVE_MS, runner.step * .85) : tour && !tour.paused ? ({ fast: 180, ultra: 75 }[speed] || MOVE_MS) : MOVE_MS;
-  const still = dragged || matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const still = dragged; // always animated: Windows with "Animation effects" off reports reduced motion, and the slide is wanted there too
   knock(back ? 'move' : /[+#]$/.test(m.san) ? 'check' : m.captured ? 'capture' : 'move', still ? 0 : ms * .8);
   if (still) return;
   const at = sq => document.querySelector(`[data-sq=${sq}]`), k = flip ? -1 : 1;

@@ -50,7 +50,6 @@ fieldset{border:0;padding:0;margin:0}legend{padding:0;font-size:14px;color:var(-
 @media(min-width:1240px){#review{display:grid;grid-template-columns:minmax(0,1fr) 216px;column-gap:22px;align-items:start}#review>*{grid-column:1}#keys{grid-column:2!important;grid-row:1/span 2;margin:0}#review{grid-template-rows:auto 1fr}#keylist{max-height:calc(100vh - 130px)}}
 #board .flag{position:absolute;left:1%;top:1%;width:46%;height:46%;z-index:6;pointer-events:none;filter:drop-shadow(0 1px 1px #0006);transform-origin:20% 100%;animation:plant .35s ease-out .2s backwards}
 @keyframes plant{from{opacity:0;transform:translateY(-60%) rotate(-14deg)}}
-@media(prefers-reduced-motion:reduce){#board .flag{animation:none}}
 #report{margin-top:22px}
 #news{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 clamp(16px,3vw,40px) 12px;padding:10px 16px;border-radius:10px;background:var(--panel);border:2px solid var(--wood)}#newstxt{flex:1 1 220px;font-weight:600}
 .check{display:flex;gap:10px;align-items:flex-start;margin:6px 0 12px;cursor:pointer}.check input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--wood);flex:none}.check small{display:block}
@@ -79,7 +78,6 @@ progress{width:100%;height:12px;accent-color:var(--wood)}
 .dropping{outline:4px dashed var(--wood);outline-offset:-8px}
 @media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}#left{width:min(100%,calc(100vh - 230px));min-width:min(100%,300px);margin:auto}#right{width:100%}#home h2{font-size:26px}body.home #left,body.welcome #left{display:none}.player,#controls,#graph{padding-left:0;margin-left:0}}
 @media(max-width:480px){#controls button{font-size:14px}.seg span{padding:0 10px}h1{white-space:nowrap}#controls{flex-wrap:wrap}#controls button{flex:1 1 21%}#controls #btn-play{flex:1 1 18%}#controls #btn-bad{flex:1 1 24%}#controls [data-nav=flip]{flex:1 1 11%}body.tour #graph{display:none}header{padding-block:6px;flex-wrap:wrap}header nav{margin-left:-10px;flex:0 1 auto;flex-wrap:wrap}nav button{padding-inline:10px}}
-@media(prefers-reduced-motion:reduce){#evalfill{transition:none}}
 /* A monitor turned on its side: a large board on top, everything else side by side under it. */
 @media(min-width:700px) and (min-height:1100px) and (max-aspect-ratio:3/4){
 main,body.home main{grid-template-columns:minmax(0,1fr);gap:20px}
