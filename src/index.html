@@ -12,6 +12,7 @@
   <h1>Chess Analyzer</h1>
   <nav>
     <button id="btn-sound" class="quiet" aria-pressed="true">Sound on</button>
+    <button id="btn-match" class="quiet">Play</button>
     <button id="btn-trends" class="quiet">Trends</button>
     <button id="btn-new" class="quiet">New game</button>
     <button id="btn-user" class="quiet" title="Choose another username"></button>
@@ -32,7 +33,7 @@
       <button data-nav="prev" aria-label="Previous move" title="Previous move (Left arrow)">‹</button>
       <button data-nav="next" aria-label="Next move" title="Next move (Right arrow)">›</button>
       <button data-nav="last" aria-label="Last move" title="Last move (Down arrow)">»</button>
-      <button id="btn-play" class="primary" title="Play through the game (Space)">Play</button>
+      <button id="btn-play" class="primary" title="Replay the game, stopping at the key moments (Space)">Replay</button>
       <select id="speed" aria-label="Play speed" title="Play speed"><option value="slow">Slow</option><option value="normal">Normal</option><option value="fast">Fast</option><option value="ultra">Ultra</option></select>
       <button data-nav="bad" id="btn-bad" title="Next error (N)">Next error</button>
       <button data-nav="flip" title="Flip board (F)">Flip</button>
@@ -81,6 +82,23 @@
       </section>
       <section class="block" id="savedblock"><h3>Saved analyses</h3><div id="saved" class="list"></div>
         <div class="row"><button id="btn-backup">Back up to a file</button><button id="btn-restore">Restore a backup</button><input id="restorefile" type="file" accept=".json" hidden></div><p id="backuptxt" class="note" role="status"></p></section>
+    </div>
+    <div id="match" hidden>
+      <form id="m-setup">
+        <h2>Play</h2>
+        <fieldset><legend>Opponent</legend><div class="seg" id="m-mode"><label><input type="radio" name="mode" value="engine" checked><span>Computer</span></label><label><input type="radio" name="mode" value="local"><span>Two players, one screen</span></label></div></fieldset>
+        <div id="m-engine">
+          <fieldset><legend>Difficulty</legend><div id="m-levels"></div></fieldset>
+          <fieldset><legend>You play</legend><div class="seg"><label><input type="radio" name="side" value="w" checked><span>White</span></label><label><input type="radio" name="side" value="b"><span>Black</span></label><label><input type="radio" name="side" value="r"><span>Random</span></label></div></fieldset>
+        </div>
+        <div id="m-local" hidden>
+          <fieldset><legend>Names (optional)</legend><div id="m-names"><input id="m-white" maxlength="30" autocomplete="off" placeholder="White player" aria-label="White player's name"><input id="m-black" maxlength="30" autocomplete="off" placeholder="Black player" aria-label="Black player's name"></div></fieldset>
+          <label class="check"><input type="checkbox" id="m-turn"> <span>Turn the board to face whoever is moving</span></label>
+        </div>
+        <button class="primary">Start game</button>
+        <p class="note">Works without internet. Finished games can be analyzed.</p>
+      </form>
+      <div id="m-game" hidden><div id="m-status" aria-live="polite"></div><div class="row" id="m-acts"></div><h3>Moves</h3><div id="m-moves"></div></div>
     </div>
     <div id="busy" hidden><h2>Analyzing</h2><progress id="bar" max="1" value="0"></progress><p id="busytxt" role="status"></p><button id="cancel">Cancel</button></div>
     <div id="review" hidden>

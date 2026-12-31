@@ -28,7 +28,8 @@ class Engine {
   read(l) {
     if (l === 'readyok') return this.ok();
     const j = this.job; if (!j) return;
-    if (l.startsWith('bestmove')) { this.job = null; j.ok({ depth: this.depth, lines: this.lines.filter(Boolean) }); return; }
+    if (l.startsWith('bestmove')) { this.job = null; this.best = l.split(' ')[1]; // at reduced strength this is not always the top line
+      j.ok({ depth: this.depth, lines: this.lines.filter(Boolean) }); return; }
     const m = /^info depth (\d+) .*?multipv (\d+) score (cp|mate) (-?\d+)( \w+bound)?.*? pv (.+)/.exec(l);
     if (!m || m[5]) return;
     if (m[2] === '1') this.depth = +m[1];
@@ -110,6 +111,7 @@ function derive() {
 const fenAt = p => (p === 0 ? G.startFen : G.moves[p - 1].after);
 const curFen = () => {
   if (runner) return runner.at ? runner.game.moves[runner.at - 1].after : runner.game.startFen;
+  if (view === 'match') return P?.moves.at(-1)?.after || DEFAULT_FEN;
   if (view !== 'game') return parsed?.moves.at(-1)?.after || parsed?.startFen || DEFAULT_FEN;
   if (line?.moves.length) return line.moves.at(-1).after;
   return fenAt(ply);
@@ -128,11 +130,11 @@ const MOVE_MS = 240, SPEEDS = { slow: 3000, normal: 600, fast: 250, ultra: 90 };
 let speed = SPEEDS[store.get('speed', 'normal')] ? store.get('speed', 'normal') : 'normal';
 let prevFen = '', prevLast = null, lastHtml = '';
 function drawBoard() {
-  const fen = curFen(), ch = new Chess(fen), grid = ch.board(), inGame = view === 'game';
-  const lastM = runner ? runner.game.moves[runner.at - 1] : line ? line.moves.at(-1) : inGame && ply ? G.moves[ply - 1] : null;
+  const fen = curFen(), ch = new Chess(fen), grid = ch.board(), inGame = view === 'game', playing = view === 'match' && P;
+  const lastM = runner ? runner.game.moves[runner.at - 1] : line ? line.moves.at(-1) : inGame && ply ? G.moves[ply - 1] : playing ? P.moves.at(-1) : null;
   const showLast = lastM && !(drill && !line);
   const targets = sel ? new Set(ch.moves({ square: sel, verbose: true }).map(m => m.to)) : new Set();
-  const end = inGame && !line && !drill && ply === G.moves.length ? ending(G) : null;
+  const end = inGame && !line && !drill && ply === G.moves.length ? ending(G) : playing && P.over ? ending(P) : null;
   let out = '';
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
     const R = flip ? 7 - r : r, C = flip ? 7 - c : c, p = grid[R][C], sq = 'abcdefgh'[C] + (8 - R);
@@ -143,13 +145,13 @@ function drawBoard() {
     if (targets.has(sq)) cls.push('dot', p ? 'has' : 'no');
     if (r === 0 || c === 7) cls.push('edge');
     const b = showLast && inGame && !line && sq === lastM.to ? badge(G.review[ply - 1].grade) : '';
-    out += `<div class="${cls.join(' ')}" data-sq="${sq}">${c === 0 ? `<i class="n">${8 - R}</i>` : ''}${r === 7 ? `<i class="f">${'abcdefgh'[C]}</i>` : ''}${p ? `<div class="pc ${p.color}${p.type}${inGame && p.color === ch.turn() ? ' mine' : ''}"></div>` : ''}${b}${end && p?.type === 'k' && p.color === end.loser ? FLAG(end) : ''}</div>`;
+    out += `<div class="${cls.join(' ')}" data-sq="${sq}">${c === 0 ? `<i class="n">${8 - R}</i>` : ''}${r === 7 ? `<i class="f">${'abcdefgh'[C]}</i>` : ''}${p ? `<div class="pc ${p.color}${p.type}${canMove() && p.color === ch.turn() ? ' mine' : ''}"></div>` : ''}${b}${end && p?.type === 'k' && p.color === end.loser ? FLAG(end) : ''}</div>`;
   }
   if (out !== lastHtml) $('board').innerHTML = lastHtml = out; // an unchanged board keeps its running animation
   $('board').setAttribute('aria-label', 'Position: ' + fen.split(' ')[0]);
   /* A move forward or back slides the pieces and clicks as they land. */
-  if ((inGame || runner) && lastM && prevFen === lastM.before) slide(lastM, false);
-  else if (inGame && prevLast && prevFen === prevLast.after && fen === prevLast.before) slide(prevLast, true);
+  if ((inGame || runner || playing) && lastM && prevFen === lastM.before) slide(lastM, false);
+  else if ((inGame || playing) && prevLast && prevFen === prevLast.after && fen === prevLast.before) slide(prevLast, true);
   prevLast = lastM || null;
   dragged = false; prevFen = fen;
   drawArrows(); drawEval(); drawPlayers();
@@ -232,7 +234,7 @@ function drawEval() {
   $('evalbar').setAttribute('aria-label', l ? `Evaluation ${showScore(l, t)}` : 'No evaluation');
 }
 function drawPlayers() {
-  const src = runner ? runner.game : view === 'game' ? G : parsed, H = src?.headers || {}, at = runner ? runner.at : view === 'game' ? ply : src?.moves.length || 0;
+  const src = runner ? runner.game : view === 'game' ? G : view === 'match' ? P : parsed, H = src?.headers || {}, at = runner ? runner.at : view === 'game' ? ply : src?.moves.length || 0;
   const turn = (at ? src.moves[at - 1].after : src?.startFen || DEFAULT_FEN).split(' ')[1];
   const clock = c => { const k = clockAt(src, at, c); return k ? `<span class="clock${turn === c ? ' on' : ''}${k.low ? ' low' : ''}" role="timer" aria-live="off" aria-label="${SIDE[c]}'s clock" title="Time left">${clockText(k.left)}</span>` : ''; };
   const tag = c => { const n = H[c === 'w' ? 'White' : 'Black'], el = H[c === 'w' ? 'WhiteElo' : 'BlackElo']; return `<span>${h(n && n !== '?' ? n : SIDE[c])}${el && el !== '?' ? ` (${h(el)})` : ''}</span>${clock(c)}`; };
@@ -242,8 +244,9 @@ const fmt = a => (a == null ? '–' : a.toFixed(0) + '%');
 
 /* Click-click on any device; drag with a mouse or pen. */
 let drag = null, dragged = false;
+const canMove = () => (view === 'game' ? !(drill && drill.done) : view === 'match' && !!P && !P.over && (P.mode === 'local' || turnOf(curFen()) === P.me));
 $('board').addEventListener('pointerdown', e => {
-  const s = e.target.closest('.sq')?.dataset.sq; if (!s || view !== 'game' || (drill && drill.done) || e.button) return;
+  const s = e.target.closest('.sq')?.dataset.sq; if (!s || !canMove() || e.button) return;
   const ch = new Chess(curFen()), p = ch.get(s);
   if (sel && sel !== s && ch.moves({ square: sel, verbose: true }).some(m => m.to === s)) return userMove(sel, s);
   if (!p || p.color !== ch.turn()) { sel = null; return drawBoard(); }
@@ -270,6 +273,7 @@ function userMove(from, to, promotion) {
     return;
   }
   const m = ch.move({ from, to, promotion }); sel = null;
+  if (view === 'match') return matchMove(m);
   if (drill) return drillMove(m);
   if (!line && G.moves[ply]?.lan === m.lan) return go(ply + 1);
   if (tour) { clearTimeout(tour.timer); if (!tour.paused) tour.at = ply; tour.paused = true; }
@@ -308,7 +312,7 @@ function important(i) {
 }
 function stopTour() { if (tour) clearTimeout(tour.timer); tour = null; drawPlay(); }
 function drawPlay() {
-  $('btn-play').textContent = !tour || tour.over ? 'Play' : tour.paused ? 'Continue' : 'Pause';
+  $('btn-play').textContent = !tour || tour.over ? 'Replay' : tour.paused ? 'Continue' : 'Pause';
   document.body.classList.toggle('tour', !!tour);
 }
 function togglePlay() {
@@ -372,8 +376,9 @@ addEventListener('keydown', e => {
 /* ---------- Drawing the review ---------- */
 function show(v) {
   view = v; document.body.className = v;
-  $('home').hidden = v !== 'home'; $('busy').hidden = v !== 'busy'; $('review').hidden = v !== 'game'; $('trends').hidden = v !== 'trends'; $('btn-trends').hidden = $('btn-user').hidden = v === 'busy' || v === 'welcome'; $('btn-new').hidden = v === 'welcome'; $('welcome').hidden = v !== 'welcome';
-  $('graph').hidden = $('btn-export').hidden = $('btn-sound').hidden = $('controls').hidden = v !== 'game';
+  $('home').hidden = v !== 'home'; $('busy').hidden = v !== 'busy'; $('review').hidden = v !== 'game'; $('trends').hidden = v !== 'trends'; $('match').hidden = v !== 'match'; $('btn-match').hidden = v === 'busy'; $('btn-trends').hidden = $('btn-user').hidden = v === 'busy' || v === 'welcome'; $('btn-new').hidden = v === 'welcome'; $('welcome').hidden = v !== 'welcome';
+  $('graph').hidden = $('btn-export').hidden = $('controls').hidden = v !== 'game'; $('btn-sound').hidden = v !== 'game' && v !== 'match';
+  if (v !== 'match') foeStop();
 }
 function draw() {
   drawBoard(); if (view !== 'game') return;
@@ -537,6 +542,108 @@ function drillAct(a) {
   if (a === 'again') startDrill();
   if (a === 'exit') { drill = null; flip = G.me === 'b'; go(0); }
 }
+
+/* ---------- Playing a game: against the engine, or two people on one screen ---------- */
+/* The engine's own weakest setting still beats most beginners, so the first levels also play some moves at random. */
+const LEVELS = [
+  { name: 'Beginner', about: 'Many mistakes', random: .4, skill: 0, depth: 1 },
+  { name: 'Easy', about: 'Frequent mistakes', random: .2, skill: 0, depth: 2 },
+  { name: 'Casual', about: 'Some mistakes', random: .07, skill: 1, depth: 4 },
+  { name: 'Medium', about: 'Plays sensibly', elo: 1500, depth: 12, ms: 400 },
+  { name: 'Hard', about: 'Strong club player', elo: 1950, depth: 16, ms: 600 },
+  { name: 'Expert', about: 'Rarely slips', elo: 2500, depth: 20, ms: 900 },
+  { name: 'Maximum', about: 'Full strength', depth: 40, ms: 1500 },
+];
+let P = null;    // {mode, level, me, headers, startFen, moves, result, over, how, turn}
+let foe = null, foeSeq = 0, matchTimer = 0;
+$('m-levels').innerHTML = LEVELS.map((l, i) => `<label><input type="radio" name="level" value="${i}"><span>${l.name}<small>${l.about}</small></span></label>`).join('');
+function foeStop() { foeSeq++; foe?.quit(); foe = null; clearTimeout(matchTimer); }
+async function foeMove(level, moves) {
+  const L = LEVELS[level], fen = moves.at(-1)?.after || DEFAULT_FEN, legal = new Chess(fen).moves({ verbose: true });
+  if (L.random && Math.random() < L.random) return legal[Math.floor(Math.random() * legal.length)].lan;
+  if (!foe) {
+    foe = new Engine(); const set = (k, v) => foe.w.postMessage(`setoption name ${k} value ${v}`);
+    set('MultiPV', 1); if (L.skill != null) set('Skill Level', L.skill); if (L.elo) { set('UCI_LimitStrength', true); set('UCI_Elo', L.elo); }
+  }
+  const e = foe; await e.run(posCmd(DEFAULT_FEN, moves.map(m => m.lan)), L.depth, L.ms || 300);
+  return legal.some(m => m.lan === e.best) ? e.best : legal[0].lan;
+}
+function matchStart(e) {
+  e.preventDefault(); const mode = radio('mode'), level = +radio('level'), side = radio('side'), me = mode === 'local' ? null : side === 'r' ? 'wb'[Math.floor(Math.random() * 2)] : side;
+  const foeName = `Computer (${LEVELS[level].name})`, mine = user || 'You', d = new Date(), two = n => String(n).padStart(2, '0');
+  store.set('play', { mode, level, side, turn: $('m-turn').checked, white: $('m-white').value.trim(), black: $('m-black').value.trim() });
+  const [White, Black] = mode === 'local' ? [$('m-white').value.trim() || 'White', $('m-black').value.trim() || 'Black'] : me === 'w' ? [mine, foeName] : [foeName, mine];
+  P = { mode, level, me, turn: mode === 'local' && $('m-turn').checked, startFen: DEFAULT_FEN, moves: [], result: '*', over: false, how: '', headers: { Event: mode === 'local' ? 'Two players' : 'Game against the computer', Date: `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`, White, Black } };
+  openMatch();
+}
+$('m-setup').onsubmit = matchStart;
+$('m-setup').onchange = () => { const local = radio('mode') === 'local'; $('m-engine').hidden = local; $('m-local').hidden = !local; if (!P) { flip = !local && radio('side') === 'b'; drawBoard(); } };
+$('btn-match').onclick = () => { if (view !== 'match') openMatch(); };
+function openMatch() {
+  stopTour(); drill = null; leaveLine(); sel = null; $('promo').hidden = true; prevFen = ''; prevLast = null;
+  P ||= matchLoad(); show('match');
+  $('btn-user').textContent ||= 'Choose username'; // when coming straight from the start page
+  if (!P) {
+    const s = store.get('play', {}); setRadio('mode', s.mode || 'engine'); setRadio('level', LEVELS[s.level] ? s.level : 2); setRadio('side', s.side || 'w'); $('m-turn').checked = !!s.turn; $('m-white').value = s.white || ''; $('m-black').value = s.black || '';
+    $('m-setup').onchange();
+  } else flip = P.mode === 'engine' ? P.me === 'b' : P.turn && turnOf(curFen()) === 'b';
+  drawMatch(); scrollTo(0, 0); foeTurn();
+}
+/* An unfinished game survives closing the page. */
+function matchSave() { store.set('match', P && !P.over ? { mode: P.mode, level: P.level, me: P.me, turn: P.turn, headers: P.headers, lans: P.moves.map(m => m.lan) } : null); }
+function matchLoad() {
+  const s = store.get('match', null); if (!s?.lans || !LEVELS[s.level]) return null;
+  const p = playGame({ headers: s.headers, tokens: s.lans.map(t => ({ raw: t, t })), result: '*' }); if (p.error) return null;
+  return { mode: s.mode, level: s.level, me: s.me, turn: s.turn, headers: s.headers, startFen: DEFAULT_FEN, moves: p.moves, result: '*', over: false, how: '' };
+}
+function matchMove(m) {
+  P.moves.push({ san: m.san, lan: m.lan, color: m.color, piece: m.piece, captured: m.captured, promotion: m.promotion, from: m.from, to: m.to, before: m.before, after: m.after });
+  const ch = new Chess(); for (const x of P.moves) ch.move(lanMove(x.lan)); // the whole game, so repetition is seen
+  if (ch.isCheckmate()) matchEnd(m.color === 'w' ? '1-0' : '0-1', 'by checkmate');
+  else if (ch.isStalemate()) matchEnd('1/2-1/2', 'by stalemate');
+  else if (ch.isInsufficientMaterial()) matchEnd('1/2-1/2', 'because neither side can checkmate');
+  else if (ch.isThreefoldRepetition()) matchEnd('1/2-1/2', 'because the position came up three times');
+  else if (ch.isDraw()) matchEnd('1/2-1/2', 'after 50 moves without a capture or pawn move');
+  matchSave(); drawMatch(); if (P.over) return;
+  if (P.turn) { clearTimeout(matchTimer); matchTimer = setTimeout(() => { if (view === 'match' && P?.turn && !P.over) { sel = null; flip = turnOf(curFen()) === 'b'; drawBoard(); } }, 550); }
+  foeTurn();
+}
+function matchEnd(result, how) { Object.assign(P, { result, how, over: true }); P.headers.Result = result; foeStop(); matchSave(); }
+async function foeTurn() {
+  if (!P || P.over || P.mode !== 'engine' || turnOf(curFen()) === P.me) return;
+  const p = P, seq = ++foeSeq, wait = new Promise(r => setTimeout(r, 550)); // lets your own move land first
+  try {
+    const lan = await foeMove(p.level, p.moves); await wait;
+    if (P !== p || seq !== foeSeq || view !== 'match') return;
+    matchMove(new Chess(curFen()).move(lanMove(lan)));
+  } catch (e) { if (e.message !== 'cancelled' && P === p && seq === foeSeq) { foe = null; $('m-status').innerHTML = `<h2>The computer could not move</h2><p>${h(e.message)}</p>`; } }
+}
+function drawMatch() {
+  document.body.classList.toggle('setup', !P); $('m-setup').hidden = !!P; $('m-game').hidden = !P; drawBoard(); if (!P) return;
+  const t = turnOf(curFen()), mine = P.mode === 'local' || t === P.me, name = c => P.headers[c === 'w' ? 'White' : 'Black'], check = new Chess(curFen()).isCheck();
+  const win = P.result === '1-0' ? 'w' : P.result === '0-1' ? 'b' : null, side = c => (name(c) === SIDE[c] ? SIDE[c] : `${name(c)} (${SIDE[c]})`);
+  const title = !P.over ? (P.mode === 'local' ? `${side(t)} to move` : mine ? 'Your move' : 'Computer is thinking…') : !win ? 'Draw' : P.mode === 'local' ? `${side(win)} wins` : win === P.me ? 'You win' : 'Computer wins';
+  $('m-status').innerHTML = `<h2>${h(title)}</h2><p>${P.over ? `The game ended ${h(P.how)}.` : check ? 'Check!' : P.mode === 'engine' ? `You have ${SIDE[P.me]}, against ${LEVELS[P.level].name}.` : ''}</p>`;
+  const back = P.mode === 'local' ? P.moves.length : P.moves.some(m => m.color === P.me);
+  $('m-acts').innerHTML = P.over ? `${P.moves.length ? '<button class="primary" data-m="analyze">Analyze this game</button>' : ''}<button data-m="again">Play again</button><button data-m="new">Change settings</button>`
+    : `<button data-m="back"${back ? '' : ' disabled'}>Take back</button><button data-m="flip">Flip</button>${P.mode === 'local' ? '<button data-m="draw">Agree to a draw</button>' : ''}<button data-m="resign">Resign</button>`;
+  let out = ''; for (let i = 0; i < P.moves.length; i += 2) out += `<div><i>${i / 2 + 1}.</i><span>${h(P.moves[i].san)}</span><span>${h(P.moves[i + 1]?.san || '')}</span></div>`;
+  $('m-moves').innerHTML = out || '<p class="note">No moves yet.</p>'; $('m-moves').scrollTop = 1e6;
+}
+$('m-acts').onclick = async e => {
+  const b = e.target.closest('[data-m]'), a = b?.dataset.m; if (!a) return;
+  if (a === 'flip') { flip = !flip; drawBoard(); }
+  if (a === 'back') { foeStop(); sel = null; $('promo').hidden = true; P.moves.pop(); if (P.mode === 'engine') while (turnOf(curFen()) !== P.me) P.moves.pop(); if (P.turn) flip = turnOf(curFen()) === 'b'; matchSave(); drawMatch(); }
+  if (a === 'draw' || a === 'resign') { /* asks once more, so a stray click does not end the game */
+    if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = a === 'draw' ? 'Yes, draw' : 'Yes, resign'; b.classList.add('primary'); return; }
+    const loser = P.mode === 'engine' ? P.me : turnOf(curFen()); sel = null; $('promo').hidden = true;
+    if (a === 'draw') matchEnd('1/2-1/2', 'by agreement'); else { P.headers.Termination = `${P.headers[loser === 'w' ? 'Black' : 'White']} won by resignation`; matchEnd(loser === 'w' ? '0-1' : '1-0', 'by resignation'); }
+    drawMatch();
+  }
+  if (a === 'new') { P = null; openMatch(); }
+  if (a === 'again') { const p = P, H = { ...p.headers }; delete H.Result; delete H.Termination; P = { ...p, headers: H, moves: [], result: '*', over: false, how: '' }; openMatch(); }
+  if (a === 'analyze') { const p = P; await start({ moves: p.moves, startFen: p.startFen, error: '', headers: p.headers, result: p.result, src: 'pgn' }, p.me || whoAmI(p.headers) || null, +radio('depth')); if (view === 'game' && P === p) P = null; }
+};
 
 /* ---------- Home: reading a game ---------- */
 const radio = n => document.querySelector(`input[name=${n}]:checked`).value;
