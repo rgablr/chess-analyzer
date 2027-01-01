@@ -36,12 +36,13 @@ class Engine {
     this.lines[m[2] - 1] = { [m[3]]: +m[4], pv: m[6].trim().split(' ').slice(0, PV) };
     j.info?.({ depth: this.depth, lines: this.lines.filter(Boolean) });
   }
-  async run(position, depth, ms, info) {
-    await this.ready;
+  async run(position, depth, ms, info, only) {
+    await this.ready; if (this.gone) throw new Error('cancelled');
     this.lines = []; this.depth = 0;
-    return new Promise((ok, no) => { this.job = { ok, no, info }; this.w.postMessage(position); this.w.postMessage(`go depth ${depth} movetime ${ms}`); });
+    return new Promise((ok, no) => { this.job = { ok, no, info }; this.w.postMessage(position); this.w.postMessage(`go depth ${depth} movetime ${ms}${only ? ' searchmoves ' + only.join(' ') : ''}`); });
   }
-  quit() { this.w.terminate(); this.job?.no(new Error('cancelled')); this.job = null; }
+  /* Also lets go of anyone still waiting for the engine to start. */
+  quit() { const e = new Error('cancelled'); this.gone = true; this.w.terminate(); this.no(e); this.job?.no(e); this.job = null; }
 }
 const posCmd = (startFen, lans) => `position fen ${startFen}${lans.length ? ' moves ' + lans.join(' ') : ''}`;
 
@@ -560,58 +561,85 @@ function drillAct(a) {
 /* ---------- Playing a game: against the engine, or two people on one screen ---------- */
 /* The engine's own weakest setting still beats most beginners, so the first levels also play some moves at random.
    Ratings are approximate, on Stockfish's own scale: 1500 to 2500 are its UCI_Elo setting, the first three were
-   measured with a few hundred quick games between neighboring levels, tied to its 1320 setting. */
+   measured with a few hundred quick games between neighboring levels, tied to its 1320 setting.
+   known: how many of its own moves it knows by heart once the chosen opening is on the board.
+   slack: how much worse than the best known move, in points of winning chance, it may choose. */
 const LEVELS = [
-  { name: 'Beginner', rating: '400', about: 'Many mistakes', random: .4, skill: 0, depth: 1 },
-  { name: 'Easy', rating: '700', about: 'Frequent mistakes', random: .2, skill: 0, depth: 2 },
-  { name: 'Casual', rating: '1150', about: 'Some mistakes', random: .07, skill: 1, depth: 4 },
-  { name: 'Medium', rating: '1500', about: 'Plays sensibly', elo: 1500, depth: 12, ms: 400 },
-  { name: 'Hard', rating: '1950', about: 'Strong club player', elo: 1950, depth: 16, ms: 600 },
-  { name: 'Expert', rating: '2500', about: 'Rarely slips', elo: 2500, depth: 20, ms: 900 },
-  { name: 'Maximum', rating: '3000+', about: 'Full strength', depth: 40, ms: 1500 },
+  { name: 'Beginner', rating: '400', about: 'Many mistakes', random: .4, skill: 0, depth: 1, known: 0, slack: 10 },
+  { name: 'Easy', rating: '700', about: 'Frequent mistakes', random: .2, skill: 0, depth: 2, known: 1, slack: 10 },
+  { name: 'Casual', rating: '1150', about: 'Some mistakes', random: .07, skill: 1, depth: 4, known: 2, slack: 8 },
+  { name: 'Medium', rating: '1500', about: 'Plays sensibly', elo: 1500, depth: 12, ms: 400, known: 4, slack: 6 },
+  { name: 'Hard', rating: '1950', about: 'Strong club player', elo: 1950, depth: 16, ms: 600, known: 7, slack: 4 },
+  { name: 'Expert', rating: '2500', about: 'Rarely slips', elo: 2500, depth: 20, ms: 900, known: 12, slack: 2.5 },
+  { name: 'Maximum', rating: '3000+', about: 'Full strength', depth: 40, ms: 1500, known: 99, slack: 1.5 },
 ];
-let P = null;    // {mode, level, me, headers, startFen, moves, result, over, how, turn}
+let P = null;    // {mode, level, me, op, off, headers, startFen, moves, result, over, how, turn}
 let foe = null, foeSeq = 0, matchTimer = 0;
 $('m-levels').innerHTML = LEVELS.map((l, i) => `<label><input type="radio" name="level" value="${i}"><span>${l.name} <b>${l.rating}</b><small>${l.about}</small></span></label>`).join('');
 function foeStop() { foeSeq++; foe?.quit(); foe = null; clearTimeout(matchTimer); }
-async function foeMove(level, moves) {
+const foeSet = (k, v) => foe.w.postMessage(`setoption name ${k} value ${v}`);
+function foeWake(L) {
+  if (foe) return; foe = new Engine();
+  foeSet('MultiPV', 1); if (L.skill != null) foeSet('Skill Level', L.skill); if (L.elo) { foeSet('UCI_LimitStrength', true); foeSet('UCI_Elo', L.elo); }
+}
+/* The chosen opening's move here, or nothing when it has none worth playing. */
+async function bookMove(L, moves, op) {
+  const o = openingMoves(op, moves, L.known); if (!o) return null;
+  if (o.go) return o.go;
+  foeWake(L); const e = foe, pos = posCmd(DEFAULT_FEN, moves.map(m => m.lan)), list = o.try ? [o.try] : Object.keys(o.pick);
+  const top = (await e.run(pos, 12, 250)).lines[0]; foeSet('MultiPV', Math.min(5, list.length));
+  const seen = (await e.run(pos, 12, 250, null, list)).lines.map(l => [l.pv[0], winPct(l)]).sort((a, b) => b[1] - a[1]); foeSet('MultiPV', 1);
+  if (!top || !seen.length || winPct(top) - seen[0][1] > 8) return null; // there is something clearly better to do
+  const ok = seen.filter(x => seen[0][1] - x[1] <= L.slack).map(([m]) => [m, o.pick ? Math.sqrt(o.pick[m]) : 1]);
+  let r = Math.random() * ok.reduce((s, x) => s + x[1], 0); return (ok.find(x => (r -= x[1]) < 0) || ok[0])[0];
+}
+async function foeMove(level, moves, op) {
   const L = LEVELS[level], fen = moves.at(-1)?.after || DEFAULT_FEN, legal = new Chess(fen).moves({ verbose: true });
+  const known = op && await bookMove(L, moves, op); if (known) return known;
   if (L.random && Math.random() < L.random) return legal[Math.floor(Math.random() * legal.length)].lan;
-  if (!foe) {
-    foe = new Engine(); const set = (k, v) => foe.w.postMessage(`setoption name ${k} value ${v}`);
-    set('MultiPV', 1); if (L.skill != null) set('Skill Level', L.skill); if (L.elo) { set('UCI_LimitStrength', true); set('UCI_Elo', L.elo); }
-  }
-  const e = foe; await e.run(posCmd(DEFAULT_FEN, moves.map(m => m.lan)), L.depth, L.ms || 300);
+  foeWake(L); const e = foe; await e.run(posCmd(DEFAULT_FEN, moves.map(m => m.lan)), L.depth, L.ms || 300);
   return legal.some(m => m.lan === e.best) ? e.best : legal[0].lan;
 }
 function matchStart(e) {
   e.preventDefault(); const mode = radio('mode'), level = +radio('level'), side = radio('side'), me = mode === 'local' ? null : side === 'r' ? 'wb'[Math.floor(Math.random() * 2)] : side;
   const foeName = `Computer, ${LEVELS[level].name}`, mine = user || 'You', d = new Date(), two = n => String(n).padStart(2, '0');
-  store.set('play', { mode, level, side, turn: $('m-turn').checked, white: $('m-white').value.trim(), black: $('m-black').value.trim() });
+  store.set('play', { mode, level, side, turn: $('m-turn').checked, white: $('m-white').value.trim(), black: $('m-black').value.trim(), opw: $('m-opwsel').value, opb: $('m-opbsel').value });
   const [White, Black] = mode === 'local' ? [$('m-white').value.trim() || 'White', $('m-black').value.trim() || 'Black'] : me === 'w' ? [mine, foeName] : [foeName, mine];
-  P = { mode, level, me, turn: mode === 'local' && $('m-turn').checked, startFen: DEFAULT_FEN, moves: [], result: '*', over: false, how: '', headers: { Event: mode === 'local' ? 'Two players' : 'Game against the computer', Date: `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`, White, Black } };
+  P = { mode, level, me, op: !me ? '' : $(me === 'w' ? 'm-opbsel' : 'm-opwsel').value, off: null, turn: mode === 'local' && $('m-turn').checked, startFen: DEFAULT_FEN, moves: [], result: '*', over: false, how: '', headers: { Event: mode === 'local' ? 'Two players' : 'Game against the computer', Date: `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`, White, Black } };
   if (me) P.headers[me === 'w' ? 'BlackElo' : 'WhiteElo'] = LEVELS[level].rating;
   openMatch();
 }
 $('m-setup').onsubmit = matchStart;
-$('m-setup').onchange = () => { const local = radio('mode') === 'local'; $('m-engine').hidden = local; $('m-local').hidden = !local; if (!P) { flip = !local && radio('side') === 'b'; drawBoard(); } };
+$('m-setup').onchange = () => { const local = radio('mode') === 'local'; $('m-engine').hidden = local; $('m-local').hidden = !local; drawOps(); if (!P) { flip = !local && radio('side') === 'b'; drawBoard(); } };
+/* Openings to choose from depend on which side the computer gets. */
+const opOf = id => OPENINGS.find(o => o.id === id);
+for (const c of 'wb') {
+  const list = OPENINGS.filter(o => o.side === c);
+  $(`m-op${c}sel`).innerHTML = '<option value="">Any opening</option>' + [...new Set(list.map(o => o.group))].map(g => `<optgroup label="${g}">${list.filter(o => o.group === g).map(o => `<option value="${o.id}">${h(o.name)}</option>`).join('')}</optgroup>`).join('');
+}
+function drawOps() {
+  const side = radio('side'); $('m-opw').hidden = side === 'w'; $('m-opb').hidden = side === 'b';
+  const on = [side !== 'w' && opOf($('m-opwsel').value), side !== 'b' && opOf($('m-opbsel').value)].filter(Boolean);
+  const num = l => l.map((s, i) => (i % 2 ? '' : `${i / 2 + 1}. `) + s).join(' ');
+  $('m-opnote').textContent = on.length ? on.map(o => `${o.name}: ${num(o.line)}.`).join(' ') + ' The difficulty sets how well it knows the opening. If your moves lead somewhere else, it plays on without it.' : 'Pick one to practice against it.';
+}
 $('btn-match').onclick = () => { if (view !== 'match') openMatch(); };
 function openMatch() {
   stopTour(); drill = null; leaveLine(); sel = null; $('promo').hidden = true; prevFen = ''; prevLast = null;
   P ||= matchLoad(); show('match');
   $('btn-user').textContent ||= 'Choose username'; // when coming straight from the start page
   if (!P) {
-    const s = store.get('play', {}); setRadio('mode', s.mode || 'engine'); setRadio('level', LEVELS[s.level] ? s.level : 2); setRadio('side', s.side || 'w'); $('m-turn').checked = !!s.turn; $('m-white').value = s.white || ''; $('m-black').value = s.black || '';
+    const s = store.get('play', {}); setRadio('mode', s.mode || 'engine'); setRadio('level', LEVELS[s.level] ? s.level : 2); setRadio('side', s.side || 'w'); $('m-turn').checked = !!s.turn; $('m-white').value = s.white || ''; $('m-black').value = s.black || ''; for (const c of 'wb') $(`m-op${c}sel`).value = opOf(s['op' + c])?.id || '';
     $('m-setup').onchange();
   } else flip = P.mode === 'engine' ? P.me === 'b' : P.turn && turnOf(curFen()) === 'b';
   drawMatch(); scrollTo(0, 0); foeTurn();
 }
 /* An unfinished game survives closing the page. */
-function matchSave() { store.set('match', P && !P.over ? { mode: P.mode, level: P.level, me: P.me, turn: P.turn, headers: P.headers, lans: P.moves.map(m => m.lan) } : null); }
+function matchSave() { store.set('match', P && !P.over ? { mode: P.mode, level: P.level, me: P.me, op: P.op, off: P.off, turn: P.turn, headers: P.headers, lans: P.moves.map(m => m.lan) } : null); }
 function matchLoad() {
   const s = store.get('match', null); if (!s?.lans || !LEVELS[s.level]) return null;
   const p = playGame({ headers: s.headers, tokens: s.lans.map(t => ({ raw: t, t })), result: '*' }); if (p.error) return null;
-  return { mode: s.mode, level: s.level, me: s.me, turn: s.turn, headers: s.headers, startFen: DEFAULT_FEN, moves: p.moves, result: '*', over: false, how: '' };
+  return { mode: s.mode, level: s.level, me: s.me, op: opOf(s.op) ? s.op : '', off: s.off ?? null, turn: s.turn, headers: s.headers, startFen: DEFAULT_FEN, moves: p.moves, result: '*', over: false, how: '' };
 }
 function matchMove(m) {
   P.moves.push({ san: m.san, lan: m.lan, color: m.color, piece: m.piece, captured: m.captured, promotion: m.promotion, from: m.from, to: m.to, before: m.before, after: m.after });
@@ -630,17 +658,24 @@ async function foeTurn() {
   if (!P || P.over || P.mode !== 'engine' || turnOf(curFen()) === P.me) return;
   const p = P, seq = ++foeSeq, wait = new Promise(r => setTimeout(r, 550)); // lets your own move land first
   try {
-    const lan = await foeMove(p.level, p.moves); await wait;
+    const op = opOf(p.op), lan = await foeMove(p.level, p.moves, op); await wait;
     if (P !== p || seq !== foeSeq || view !== 'match') return;
+    /* Before the opening is reached, having no move for it means the game went another way. */
+    if (op) p.off = openingAge(op, p.moves) < 0 && !openingMoves(op, p.moves, 1) ? p.off ?? p.moves.length : null;
     matchMove(new Chess(curFen()).move(lanMove(lan)));
   } catch (e) { if (e.message !== 'cancelled' && P === p && seq === foeSeq) { foe = null; $('m-status').innerHTML = `<h2>The computer could not move</h2><p>${h(e.message)}</p>`; } }
+}
+function opLine() {
+  const op = P.mode === 'engine' && opOf(P.op); if (!op) return '';
+  const name = openingName(P.moves, BOOK), in_ = openingAge(op, P.moves) >= 0;
+  return `<p class="note">${in_ ? `Opening: ${h(isOf(op, name) ? name.slice(4) : op.name)}.` : P.off != null ? `The game went away from the ${h(op.name)}, so the computer is choosing its own moves.` : `The computer is heading for the ${h(op.name)}.`}</p>`;
 }
 function drawMatch() {
   document.body.classList.toggle('setup', !P); $('m-setup').hidden = !!P; $('m-game').hidden = !P; drawBoard(); if (!P) return;
   const t = turnOf(curFen()), mine = P.mode === 'local' || t === P.me, name = c => P.headers[c === 'w' ? 'White' : 'Black'], check = new Chess(curFen()).isCheck();
   const win = P.result === '1-0' ? 'w' : P.result === '0-1' ? 'b' : null, side = c => (name(c) === SIDE[c] ? SIDE[c] : `${name(c)} (${SIDE[c]})`);
   const title = !P.over ? (P.mode === 'local' ? `${side(t)} to move` : mine ? 'Your move' : 'Computer is thinking…') : !win ? 'Draw' : P.mode === 'local' ? `${side(win)} wins` : win === P.me ? 'You win' : 'Computer wins';
-  $('m-status').innerHTML = `<h2>${h(title)}</h2><p>${P.over ? `The game ended ${h(P.how)}.` : check ? 'Check!' : P.mode === 'engine' ? `You have ${SIDE[P.me]}, against ${LEVELS[P.level].name} (rated about ${LEVELS[P.level].rating}).` : ''}</p>`;
+  $('m-status').innerHTML = `<h2>${h(title)}</h2><p>${P.over ? `The game ended ${h(P.how)}.` : check ? 'Check!' : P.mode === 'engine' ? `You have ${SIDE[P.me]}, against ${LEVELS[P.level].name} (rated about ${LEVELS[P.level].rating}).` : ''}</p>${P.over ? '' : opLine()}`;
   const back = P.mode === 'local' ? P.moves.length : P.moves.some(m => m.color === P.me);
   $('m-acts').innerHTML = P.over ? `${P.moves.length ? '<button class="primary" data-m="analyze">Analyze this game</button>' : ''}<button data-m="again">Play again</button><button data-m="new">Change settings</button>`
     : `<button data-m="back"${back ? '' : ' disabled'}>Take back</button><button data-m="flip">Flip</button>${P.mode === 'local' ? '<button data-m="draw">Agree to a draw</button>' : ''}<button data-m="resign">Resign</button>`;
@@ -650,7 +685,7 @@ function drawMatch() {
 $('m-acts').onclick = async e => {
   const b = e.target.closest('[data-m]'), a = b?.dataset.m; if (!a) return;
   if (a === 'flip') { flip = !flip; drawBoard(); }
-  if (a === 'back') { foeStop(); sel = null; $('promo').hidden = true; P.moves.pop(); if (P.mode === 'engine') while (turnOf(curFen()) !== P.me) P.moves.pop(); if (P.turn) flip = turnOf(curFen()) === 'b'; matchSave(); drawMatch(); }
+  if (a === 'back') { foeStop(); sel = null; $('promo').hidden = true; P.moves.pop(); if (P.mode === 'engine') { while (turnOf(curFen()) !== P.me) P.moves.pop(); if (P.off >= P.moves.length) P.off = null; } if (P.turn) flip = turnOf(curFen()) === 'b'; matchSave(); drawMatch(); }
   if (a === 'draw' || a === 'resign') { /* asks once more, so a stray click does not end the game */
     if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = a === 'draw' ? 'Yes, draw' : 'Yes, resign'; b.classList.add('primary'); return; }
     const loser = P.mode === 'engine' ? P.me : turnOf(curFen()); sel = null; $('promo').hidden = true;
@@ -658,7 +693,7 @@ $('m-acts').onclick = async e => {
     drawMatch();
   }
   if (a === 'new') { P = null; openMatch(); }
-  if (a === 'again') { const p = P, H = { ...p.headers }; delete H.Result; delete H.Termination; P = { ...p, headers: H, moves: [], result: '*', over: false, how: '' }; openMatch(); }
+  if (a === 'again') { const p = P, H = { ...p.headers }; delete H.Result; delete H.Termination; P = { ...p, headers: H, moves: [], result: '*', over: false, how: '', off: null }; openMatch(); }
   if (a === 'analyze') { const p = P; await start({ moves: p.moves, startFen: p.startFen, error: '', headers: p.headers, result: p.result, src: 'pgn' }, p.me || whoAmI(p.headers) || null, +radio('depth')); if (view === 'game' && P === p) P = null; }
 };
 

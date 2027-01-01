@@ -101,3 +101,22 @@ test('great: a clear margin, but not for taking a free piece, taking back, or a 
   assert.equal(one('4k3/8/8/3q4/8/2N5/8/4K3 w - - 0 1', 'Nxd5', [{ cp: 600, pv: [] }, { cp: -500, pv: ['c3e2'] }], [{ cp: -600, pv: [] }])[0], 'best');
   assert.equal(one('4k3/8/8/8/8/8/1r6/6K1 w - - 0 1', 'Kf1', [{ cp: 0, pv: [] }, { cp: -500, pv: ['g1h1'] }], [{ cp: 0, pv: [] }])[0], 'best');
 });
+
+/* The openings are checked with the data that ships in the built page. */
+const page = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8'), data = /const BOOK=.*?;\n/.exec(page)[0];
+const O = new Function('Chess', data + src + fs.readFileSync(new URL('../src/openings.js', import.meta.url), 'utf8') + ';return {OPENINGS,openingMap,openingMoves,openingAge,isOf,playGame}')(Chess);
+const at = list => { const ch = new Chess(); return list.map(s => ch.move(s)); }, op = id => O.OPENINGS.find(o => o.id === id);
+test('openings: each one is reached by the computer when the other side plays along', () => {
+  for (const o of O.OPENINGS) {
+    const ms = [], ch = new Chess();
+    for (const s of o.line) { if (ch.turn() === o.side) { const r = O.openingMoves(o, ms, 0); assert.ok(r?.go, `${o.name} before ${s}`); const m = ch.move({ from: r.go.slice(0, 2), to: r.go.slice(2, 4) }); assert.equal(m.san, s, o.name); ms.push(m); } else ms.push(ch.move(s)); }
+    assert.equal(O.openingAge(o, ms), 0, o.name); assert.equal(O.openingMoves(o, ms, 0), null, o.name);
+  }
+});
+test('openings: known moves, limits of knowledge, and games that go elsewhere', () => {
+  const kid = at('d4 Nf6 c4 g6 Nc3 Bg7 e4'.split(' ')); assert.ok(O.openingMoves(op('kid'), kid, 1).pick.d7d6); assert.equal(O.openingMoves(op('kid'), kid, 0), null);
+  assert.equal(O.openingMoves(op('italian'), at(['e4', 'c5']), 9), null); // no Italian against the Sicilian
+  assert.deepEqual(O.openingMoves(op('kid'), at('d4 Nf6 h3 g6 a3'.split(' ')), 9), { try: 'f8g7' }); // a setup goes on against odd moves
+  assert.equal(O.openingMoves(op('london'), at('d4 e5'.split(' ')), 9), null); // takes the pawn first
+  assert.equal(O.openingAge(op('e5'), at(['e4'])), -1);
+});
